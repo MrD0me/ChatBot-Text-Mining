@@ -3,7 +3,7 @@
 Riprende le 12 prove del notebook di partenza:
 - retrieval: una prova passa se almeno una delle pagine attese è tra i primi k passaggi;
 - risposte (opzionale): stampa domanda, risposta attesa e risposta del modello, più tre
-  domande senza risposta nel documento, per un confronto manuale tra modelli Groq.
+  domande senza risposta nel documento, per valutare il modello locale.
 
 Esempi:
     ..\\.venv\\Scripts\\python eval.py percorso\\TextMining_2026-27_DayOne.pdf
@@ -12,8 +12,6 @@ Esempi:
 """
 
 import argparse
-import sys
-import time
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -23,7 +21,7 @@ load_dotenv(Path(__file__).parent / ".env")
 from rag import config  # noqa: E402
 from rag.chat import rispondi_rag  # noqa: E402
 from rag.index import Indice, carica_embedder, indicizza_documento  # noqa: E402
-from rag.llm import ErroreLLM, GroqLLM, chiave_da_ambiente, scegli_modello  # noqa: E402
+from rag.llm import ErroreLLM, OllamaLLM  # noqa: E402
 
 PROVE = [
     ("Chi è la docente del corso?", {1, 2, 18}, "Flora Amato."),
@@ -62,24 +60,34 @@ def valuta_retrieval(indice: Indice, top_k: int) -> int:
     return superate
 
 
+
 def valuta_risposte(indice: Indice, modello: str | None, top_k: int) -> None:
-    chiave = chiave_da_ambiente()
-    if not chiave:
-        sys.exit(f"Manca {config.GROQ_ENV} nel file .env.")
-    if not modello:
-        modello = scegli_modello(GroqLLM(chiave, "").elenca_modelli() or config.GROQ_MODELLI_PREFERITI)
-    llm = GroqLLM(chiave, modello)
-    print(f"\n=== Risposte: Groq · {modello} ===")
-    casi = [(q, attesa) for q, _, attesa in PROVE] + [(q, config.NON_SO) for q in SENZA_RISPOSTA]
+    llm = OllamaLLM(modello or "qwen3:4b-instruct")
+
+    print(f"\n=== Risposte: Ollama locale · {llm.modello} ===")
+
+    casi = [(q, attesa) for q, _, attesa in PROVE]
+    casi += [(q, config.NON_SO) for q in SENZA_RISPOSTA]
+
     for domanda, attesa in casi:
         try:
             r = rispondi_rag(domanda, indice, llm, top_k=top_k)
-            fonti = ", ".join(f"[{f['id']}] p.{f['pagina']}" for f in r.fonti) or "-"
-            print(f"\nDOMANDA:  {domanda}\nATTESA:   {attesa}\nRISPOSTA: {r.testo}\nFONTI:    {fonti}"
-                  f"   ({r.secondi:.1f} s)")
+
+            fonti = ", ".join(
+                f"[{f['id']}] p.{f['pagina']}"
+                for f in r.fonti
+            ) or "-"
+
+            print(
+                f"\nDOMANDA:  {domanda}"
+                f"\nATTESA:   {attesa}"
+                f"\nRISPOSTA: {r.testo}"
+                f"\nFONTI:    {fonti} ({r.secondi:.1f} s)"
+            )
+
         except ErroreLLM as e:
-            print(f"\nDOMANDA:  {domanda}\nERRORE:   {e}")
-        time.sleep(1)  # rispetta i limiti al minuto del piano gratuito
+            print(f"\nDOMANDA: {domanda}\nERRORE: {e}")
+
 
 
 def main():

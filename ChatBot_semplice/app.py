@@ -1,4 +1,4 @@
-"""Interfaccia Streamlit del chatbot RAG (versione semplificata: solo Groq, domande indipendenti).
+"""Interfaccia Streamlit del chatbot RAG (Ollama locale, domande indipendenti).
 
 Avvio (dalla cartella di questo file):  ..\\.venv\\Scripts\\streamlit run app.py
 """
@@ -18,7 +18,7 @@ load_dotenv(Path(__file__).parent / ".env")
 from rag import config  # noqa: E402  (rag/__init__ sistema i certificati SSL)
 from rag.chat import rispondi_rag  # noqa: E402
 from rag.index import Indice, carica_embedder, hash_bytes, indicizza_documento  # noqa: E402
-from rag.llm import ChiaveNonValida, ErroreLLM, GroqLLM, chiave_da_ambiente, scegli_modello  # noqa: E402
+from rag.llm import ErroreLLM, OllamaLLM  # noqa: E402
 from rag.pdf import render_pagina  # noqa: E402
 
 CARTELLA = Path(__file__).parent
@@ -47,7 +47,6 @@ ss = st.session_state
 ss.setdefault("messaggi", [])  # cronologia mostrata a schermo (le domande restano indipendenti)
 ss.setdefault("documenti", {})  # hash del file -> Documento indicizzato
 ss.setdefault("indice", None)
-ss.setdefault("chiave", "")  # chiave inserita a mano, valida solo per la sessione
 ss.setdefault("top_k", config.TOP_K)
 ss.setdefault("mostra_passaggi", False)
 ss.setdefault("da_inviare", None)  # domanda da un suggerimento o da un nuovo tentativo
@@ -79,18 +78,6 @@ def embedder():
 def immagine_pagina(hash_file: str, pagina: int, estratto: str, ritaglio: bool = False) -> bytes:
     documento = next(d for d in ss.documenti.values() if d.hash == hash_file)
     return render_pagina(documento.dati, pagina, estratto, ritaglio=ritaglio)
-
-
-@st.cache_data(ttl=3600, show_spinner=False)
-def modelli_disponibili(impronta_chiave: str, _chiave: str) -> list[str]:
-    try:
-        return GroqLLM(_chiave, "").elenca_modelli()
-    except Exception:
-        return []
-
-
-def chiave_groq() -> str:
-    return chiave_da_ambiente() or ss.chiave
 
 
 # ===================================================================== azioni
@@ -209,7 +196,7 @@ def mostra_risposta(m: dict, n: int) -> None:
             mostra_fonte(fonte, f"fonte_{n}_{k}")
         secondi = f"{m['secondi']:.1f}".replace(".", ",")
         modello = html.escape(m["modello"])
-        st.markdown(f'<div class="meta">Groq · {modello} · {secondi} s</div>',
+        st.markdown(f'<div class="meta">Ollama locale · {modello} · {secondi} s</div>',
                     unsafe_allow_html=True, width="content")
 
 
@@ -262,30 +249,24 @@ def casella_domanda(testo: str, attiva: bool) -> str | None:
 
 
 def comandi_chat() -> str:
-    """Selettore del modello Groq e "Pulisci chat", in fila sotto la casella. Restituisce il modello."""
-    chiave = chiave_groq()
-    disponibili = []
-    if chiave:
-        disponibili = modelli_disponibili(hashlib.sha256(chiave.encode()).hexdigest()[:16], chiave)
-    scelte = disponibili or config.GROQ_MODELLI_PREFERITI
-    predefinito = scegli_modello(scelte)
-    scelto = ss.get("modello")
-    etichetta = f"Groq · {scelto if scelto in scelte else predefinito}"
-    with st.container(horizontal=True, key="comandi", gap="small", vertical_alignment="center"):
-        with st.popover(etichetta, icon=":material/auto_awesome:"):
-            if chiave_da_ambiente():
-                st.markdown('<div class="stato-chiave">● Chiave caricata dal file .env</div>',
-                            unsafe_allow_html=True)
-            else:
-                ss.chiave = st.text_input(
-                    "Chiave API Groq", value=ss.chiave, type="password", placeholder="Incolla qui la chiave…",
-                    help="Resta solo in questa sessione. Per non reinserirla, mettila nel file .env.").strip()
-                st.caption(f"[Ottieni una chiave gratuita ↗]({config.GROQ_URL_CHIAVE})")
-            st.markdown('<div class="sezione">Modello</div>', unsafe_allow_html=True)
-            modello = st.selectbox("Modello", scelte, index=scelte.index(predefinito), key="modello",
-                                   label_visibility="collapsed")
-        st.button("Pulisci chat", icon=":material/delete_sweep:", key="pulisci", on_click=nuova_conversazione,
-                  disabled=not ss.messaggi and not ss.errore)
+    modello = "qwen3:4b-instruct"
+
+    with st.container(
+        horizontal=True,
+        key="comandi",
+        gap="small",
+        vertical_alignment="center"
+    ):
+        st.caption(f"Ollama locale · {modello}")
+
+        st.button(
+            "Pulisci chat",
+            icon=":material/delete_sweep:",
+            key="pulisci",
+            on_click=nuova_conversazione,
+            disabled=not ss.messaggi and not ss.errore
+        )
+
     return modello
 
 
@@ -359,9 +340,9 @@ if not ss.messaggi and not ss.errore:
                 '<div class="passo"><span class="n">1</span><div class="t">Carica i PDF</div>'
                 '<div class="d">Dalla barra laterale, anche più file insieme. Il testo viene diviso in '
                 'passaggi e indicizzato sul tuo computer.</div></div>'
-                '<div class="passo"><span class="n">2</span><div class="t">Inserisci la chiave Groq</div>'
-                '<div class="d">È gratuita. Mettila nel file .env o incollala nel selettore del modello '
-                'sotto la casella.</div></div>'
+                '<div class="passo"><span class="n">2</span><div class="t">Modello locale</div>'
+                '<div class="d">Qwen3 viene eseguito sul tuo computer tramite Ollama, '
+                'senza servizi LLM esterni.</div></div>'
                 '<div class="passo"><span class="n">3</span><div class="t">Fai una domanda</div>'
                 '<div class="d">La risposta cita le fonti: aprine una per vedere la pagina originale.</div></div>'
                 '</div>', unsafe_allow_html=True)
@@ -399,7 +380,7 @@ if domanda and ss.indice is not None:
     errore = None
     with st.chat_message("assistant", avatar=AVATAR_BOT):
         try:
-            llm = GroqLLM(chiave_groq(), modello)
+            llm = OllamaLLM(modello)
             with st.status("Elaboro la domanda…", expanded=False) as stato:
                 risposta = rispondi_rag(domanda, ss.indice, llm, top_k=ss.top_k,
                                         avanzamento=lambda t: stato.update(label=t))
@@ -408,8 +389,6 @@ if domanda and ss.indice is not None:
                                 "passaggi": risposta.passaggi, "trovata": risposta.trovata,
                                 "verificata": risposta.verificata, "secondi": risposta.secondi,
                                 "modello": modello})
-        except ChiaveNonValida as e:
-            errore = f"{e} Inseriscila nel selettore del modello sotto la casella o nel file .env."
         except ErroreLLM as e:
             errore = str(e)
 

@@ -17,7 +17,7 @@ import pytest
 from rag import config
 from rag.chat import RispostaLLM, _converti_citazioni, rispondi_rag
 from rag.index import Indice, crea_chunk, indicizza_documento, tokenizza
-from rag.llm import GroqLLM, RispostaNonValida, estrai_json
+from rag.llm import RispostaNonValida, estrai_json
 from rag.pdf import estrai_pagine, render_pagina
 
 # ------------------------------------------------------------------ fixture
@@ -271,30 +271,6 @@ def test_secondo_tentativo_se_formato_non_valido(indice):
 def test_formato_non_valido_due_volte(indice):
     with pytest.raises(RispostaNonValida):
         rispondi_rag(DOMANDA, indice, LLMProgrammato("no", {"altro": 1}))
-
-
-# ------------------------------------------------------------------ Groq
-
-
-class _Messaggio:
-    def __init__(self, contenuto):
-        self.choices = [type("C", (), {"message": type("M", (), {"content": contenuto})()})()]
-
-
-@pytest.mark.parametrize("modello, atteso", [("openai/gpt-oss-120b", "low"),
-                                            ("llama-3.3-70b-versatile", None)])
-def test_groq_ragionamento_minimo(monkeypatch, modello, atteso):
-    llm = GroqLLM("chiave-finta", modello)  # nessuna chiamata di rete
-    ricevuti = {}
-
-    def finto_create(**kwargs):
-        ricevuti.update(kwargs)
-        return _Messaggio('{"risposta": "ok", "fonti": []}')
-
-    monkeypatch.setattr(llm.client.chat.completions, "create", finto_create)
-    assert llm.genera_json("s", "u", RispostaLLM) == {"risposta": "ok", "fonti": []}
-    assert ricevuti.get("reasoning_effort") == atteso
-    assert ricevuti["response_format"]["type"] == "json_schema"
 
 
 def test_domande_indipendenti(indice):

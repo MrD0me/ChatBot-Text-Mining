@@ -8,7 +8,7 @@ pymupdf==1.26.6
 scikit-learn==1.7.2
 numpy==2.5.5
 pydantic==2.14.4
-groq==1.7.0
 python-dotenv==1.2.4
 truststore==0.10.5
 pytest
+rank-bm25==0.2.2
