@@ -1,7 +1,7 @@
 
 # ATLAS — WINCARE
 
-Progetto universitario per il corso di Text Mining,
+Progetto per il corso di Text Mining,
 Università degli Studi di Napoli Federico II — DIETI.
 
 ## Traccia 3 — Chiedere ai dati in italiano
