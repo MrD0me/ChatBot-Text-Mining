@@ -1,18 +1,19 @@
+
 [theme]
 base = "light"
-primaryColor = "#2a6fd6"
-backgroundColor = "#f4f7fc"
-secondaryBackgroundColor = "#e9f0fa"
-textColor = "#0f1f3d"
-linkColor = "#2a6fd6"
-borderColor = "#dbe4f0"
+primaryColor = "#245bc4"
+backgroundColor = "#f7f9fd"
+secondaryBackgroundColor = "#edf2f9"
+textColor = "#142749"
+linkColor = "#3977cf"
+borderColor = "#dce4ef"
 showWidgetBorder = true
-baseRadius = "0.8rem"
-buttonRadius = "999px"
+baseRadius = "1rem"
+buttonRadius = "0.8rem"
 font = "sans-serif"
 
 [theme.sidebar]
-backgroundColor = "#f7f9fd"
+backgroundColor = "#edf2f9"
 secondaryBackgroundColor = "#ffffff"
 
 [client]
