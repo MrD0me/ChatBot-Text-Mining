@@ -94,7 +94,7 @@ def leggi_schema(percorso=PERCORSO_DB):
         }
 
 
-def compila_query(piano: PianoSQL):
+def _parti_query(piano):
     condizioni = []
     parametri = []
 
@@ -141,40 +141,88 @@ def compila_query(piano: PianoSQL):
     }.get(piano.raggruppa_per)
 
     if gruppo:
-        query = (
-            f"SELECT {gruppo} AS gruppo, "
-            f"{aggregato} AS valore FROM visite"
-        )
-
         condizioni.append(f"{gruppo} IS NOT NULL")
 
-    else:
-        query = f"SELECT {aggregato} AS valore FROM visite"
+    where = (
+        " WHERE " + " AND ".join(condizioni)
+        if condizioni else ""
+    )
 
-    if condizioni:
-        query += " WHERE " + " AND ".join(condizioni)
+    return aggregato, gruppo, where, parametri
+
+
+def compila_query(piano):
+    aggregato, gruppo, where, parametri = _parti_query(piano)
+
+    if gruppo:
+        select = f"{gruppo} AS gruppo, {aggregato} AS valore"
+    else:
+        select = f"{aggregato} AS valore"
+
+    query = f"SELECT {select} FROM visite{where}"
 
     if gruppo:
         query += f" GROUP BY {gruppo}"
 
     query += " HAVING COUNT(DISTINCT id_paziente) >= ?"
-    parametri.append(SOGLIA_PRIVACY)
 
     if gruppo:
         query += " ORDER BY gruppo"
 
-    return query, parametri
+    return query, parametri + [SOGLIA_PRIVACY]
 
 
-def esegui_piano(piano: PianoSQL, percorso=PERCORSO_DB):
+def _coorti(conn, piano, righe):
+    _, gruppo, where, parametri = _parti_query(piano)
+
+    if gruppo:
+        coorti = {
+            riga[0]: set()
+            for riga in righe
+        }
+
+        query = (
+            f"SELECT rowid, id_paziente, {gruppo} "
+            f"FROM visite{where}"
+        )
+
+        for visita, paziente, valore in conn.execute(
+            query, parametri
+        ):
+            if valore in coorti:
+                coorti[valore].add((visita, paziente))
+
+        return list(coorti.values())
+
+    query = (
+        f"SELECT rowid, id_paziente FROM visite{where}"
+    )
+
+    return [set(conn.execute(query, parametri))]
+
+
+def esegui_piano(
+    piano,
+    percorso=PERCORSO_DB,
+    *,
+    controllo=None
+):
     query, parametri = compila_query(piano)
 
     with closing(apri_database(percorso)) as conn:
-        cursore = conn.execute(query, parametri)
+        conn.execute("BEGIN")
 
-        if piano.raggruppa_per is not None:
-            return cursore.fetchall()
+        righe = conn.execute(
+            query, parametri
+        ).fetchall()
 
-        riga = cursore.fetchone()
+        if righe and controllo is not None:
+            coorti = _coorti(conn, piano, righe)
 
-    return riga[0] if riga is not None else None
+            if not controllo.verifica_e_registra(coorti):
+                return None
+
+    if piano.raggruppa_per is not None:
+        return righe
+
+    return righe[0][0] if righe else None

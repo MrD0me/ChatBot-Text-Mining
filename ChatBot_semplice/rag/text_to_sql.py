@@ -2,8 +2,9 @@
 """Traduzione delle domande in piani SQL strutturati."""
 
 import re
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from .llm import OllamaLLM
 from .sql import (
@@ -13,10 +14,34 @@ from .sql import (
 )
 
 
+ColonnaBinaria = Literal[tuple(sorted(COLONNE_BINARIE))]
+ColonnaNumerica = Literal[tuple(sorted(COLONNE_MEDIE))]
+
+
+class FiltroGenerato(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    colonna: ColonnaBinaria
+    valore: Literal[0, 1]
+
+
+class PianoGenerato(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    operazione: Literal[
+        "conta_pazienti", "conta_visite", "media"
+    ]
+
+    colonna: ColonnaNumerica | None
+    filtri: list[FiltroGenerato]
+    anno: int | None = Field(ge=1, le=9999)
+    raggruppa_per: Literal["anno", "sesso"] | None
+
+
 class RispostaSQL(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    piano: PianoSQL | None
+    piano: PianoGenerato | None
 
 
 SYSTEM_SQL = f"""
@@ -35,16 +60,35 @@ Operazioni disponibili:
 Colonne utilizzabili come filtri binari:
 {", ".join(sorted(COLONNE_BINARIE))}
 
-Valori dei filtri:
-- 1: condizione o terapia registrata come presente.
-- 0: condizione o terapia registrata come assente.
-- null: filtro non applicato.
+Il campo filtri è una lista di condizioni esplicite.
 
-Più filtri sono combinati con AND.
+Regole fondamentali per i filtri:
+- Inserisci soltanto le condizioni richieste dalla domanda.
+- Usa 1 quando la condizione è richiesta come presente.
+- Usa 0 quando la condizione è richiesta come assente.
+- Non usare 0 per le condizioni non menzionate.
+- Se non sono richieste condizioni binarie, usa [].
+- Non aggiungere filtri per completare lo schema.
+- Non inserire più volte la stessa colonna.
+- Più filtri sono combinati con AND.
+
+Esempi di interpretazione dei filtri:
+
+"Visite con BPCO":
+[{{"colonna": "bpco", "valore": 1}}]
+
+"Visite con BPCO ma senza pregresso ictus":
+[
+    {{"colonna": "bpco", "valore": 1}},
+    {{"colonna": "pregresso_ictus", "valore": 0}}
+]
+
+"Peso medio delle visite":
+[]
 
 Il campo anno seleziona le visite di uno specifico anno.
 Non riguarda l'anno di nascita o di diagnosi.
-Non inserire mai l'anno nei filtri binari.
+Se non è richiesto un anno, usa null.
 
 Il campo raggruppa_per può contenere:
 - anno: raggruppamento per anno della visita.
@@ -56,10 +100,9 @@ Colonne utilizzabili per calcolare una media:
 
 Per i conteggi, imposta colonna a null.
 Per le medie, specifica la colonna richiesta.
-Se non servono filtri binari, usa un oggetto vuoto.
-Se non viene richiesto un anno, usa anno null.
 
-Non omettere le condizioni richieste dalla domanda.
+Non omettere condizioni richieste dalla domanda.
+Non aggiungere condizioni non richieste.
 Non inventare colonne o informazioni.
 Non calcolare direttamente il risultato.
 Non identificare singoli pazienti.
@@ -81,12 +124,20 @@ def estrai_anno(domanda: str) -> int | None:
     if len(anni) != 1:
         raise ValueError("Intervalli temporali non supportati.")
 
+    prefisso = r"(?:nel|nell['’]anno|durante il|per l['’]anno)"
+
     match = re.search(
-        r"\b(?:nel|nell['’]anno|durante il|per l['’]anno)"
-        r"\s+([1-9]\d{3})\s*[?!.]*\s*$",
+        rf"\b{prefisso}\s+([1-9]\d{{3}})\s*[?!.]*\s*$",
         domanda,
         re.IGNORECASE
     )
+
+    if match is None:
+        match = re.match(
+            rf"\s*{prefisso}\s+([1-9]\d{{3}})\s*,\s*\S",
+            domanda,
+            re.IGNORECASE
+        )
 
     esclusioni = re.search(
         r"\b(?:non\s+nel|non\s+nell['’]anno|non\s+durante|"
@@ -125,10 +176,24 @@ def genera_piano(domanda: str, llm=None) -> PianoSQL | None:
     if piano.anno is not None and piano.anno != anno:
         return None
 
-    if anno is not None:
-        piano = PianoSQL.model_validate({
-            **piano.model_dump(),
-            "anno": anno
-        })
+    filtri = {}
 
-    return piano
+    for filtro in piano.filtri:
+        if filtro.colonna in filtri:
+            raise ValueError("Filtro duplicato.")
+
+        filtri[filtro.colonna] = filtro.valore
+
+    colonna = (
+        piano.colonna
+        if piano.operazione == "media"
+        else None
+    )
+
+    return PianoSQL(
+        operazione=piano.operazione,
+        colonna=colonna,
+        filtri=filtri,
+        anno=anno,
+        raggruppa_per=piano.raggruppa_per
+    )

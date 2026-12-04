@@ -1,295 +1,704 @@
-# Relazione di progetto — Chatbot RAG su documenti PDF (versione semplificata)
 
-*Corso di Text Mining 2026-27*
+# ATLAS — WINCARE
 
-> **Stato del documento.** La relazione viene aggiornata man mano che il progetto avanza.
-> Le sezioni contrassegnate con *(da completare)* attendono dati che non sono ancora
-> disponibili: le prove con la chiave Groq e la valutazione sul PDF del corso.
+## Relazione tecnica
 
----
+- Università degli Studi di Napoli Federico II — DIETI
+- Corso di Text Mining
+- Docente: Prof.ssa Flora Amato
+- Anno accademico 2026/2027
 
-## 1. Obiettivo
+**Traccia 3 — Chiedere ai dati in italiano**
 
-Realizzare un chatbot che, dati **uno o più documenti PDF**, risponda in italiano a domande
-sul loro contenuto tramite **Retrieval-Augmented Generation (RAG)**. Ogni risposta deve
-indicare il file e la pagina da cui proviene l'informazione, così da poterla verificare.
+## 1. Obiettivo del progetto
 
-Requisiti decisi durante il lavoro:
-- un'interfaccia grafica curata (Streamlit);
-- generazione tramite un'**API gratuita (Groq)** invece di un modello eseguito in locale;
-- domande **indipendenti**: nessuna memoria della conversazione.
+ATLAS è un assistente conversazionale progettato per
+consentire la consultazione del dataset clinico WINCARE
+attraverso domande formulate in lingua italiana.
 
-### 1.1 Versione completa e versione semplificata
-Il progetto esiste in due versioni, in due cartelle:
-- `ChatBot_completo`: due servizi (Gemini e Groq) intercambiabili e memoria della
-  conversazione attivabile;
-- `ChatBot_semplice` (questa): solo Groq, domande indipendenti.
+L'obiettivo è permettere l'accesso ai dati strutturati
+e alle informazioni testuali senza richiedere all'utente
+conoscenze del linguaggio SQL.
 
-La versione semplificata è nata dopo le prime prove reali con Gemini, che nel piano
-gratuito rispondeva lentamente e restituiva spesso errori 503 (modello sovraccarico).
-Togliere il secondo servizio e la memoria riduce il codice da spiegare, le chiamate API per
-domanda (sempre una sola) e i possibili punti di errore. Retrieval, verifica delle fonti e
-interfaccia sono gli stessi della versione completa.
+Il sistema integra due modalità di interrogazione:
+Text-to-SQL per i dati strutturati e Retrieval-Augmented
+Generation (RAG) per le note cliniche.
 
----
+Un agente basato su un modello linguistico locale
+seleziona la modalità più appropriata oppure rifiuta
+la domanda quando non risulta supportata.
 
-## 2. Punto di partenza
+Particolare attenzione è stata dedicata alla restituzione
+di informazioni aggregate e alla protezione dei dati
+individuali.
 
-Il progetto parte da un notebook per Google Colab (GPU T4) ricevuto da un compagno di corso.
+## 2. Analisi e preparazione del dataset
 
-### 2.1 Cosa faceva
+Il dataset utilizzato è contenuto nel file
+wincare_visite_anonym.csv.
 
-| Fase | Implementazione |
+| Caratteristica | Valore |
+|---|---:|
+| Visite | 14.145 |
+| Pazienti distinti | 4.104 |
+| Colonne originali | 57 |
+| Note cliniche | 14.145 |
+| Lunghezza media delle note | 288,02 caratteri |
+| Lunghezza massima delle note | 659 caratteri |
+
+Ogni riga rappresenta una visita clinica.
+Uno stesso paziente può essere associato a più visite.
+
+Questa struttura richiede di distinguere il conteggio
+delle visite dal conteggio dei pazienti distinti.
+
+### 2.1 Dati strutturati
+
+Il dataset viene caricato mediante Pandas e trasferito
+in un database SQLite.
+
+Durante la preparazione vengono escluse le colonne
+relative alla residenza, alla provenienza, all'anno di
+nascita, ai giorni trascorsi dalla prima visita e alle
+note cliniche.
+
+Le date delle visite vengono convertite nel formato
+anno-mese, riducendone la precisione temporale.
+
+I valori numerici mancanti vengono mantenuti come NULL,
+senza introdurre procedure di imputazione.
+
+La tabella risultante contiene 51 colonne e conserva
+tutte le visite e tutti i pazienti del dataset originale.
+
+### 2.2 Note cliniche
+
+Le note vengono elaborate separatamente rispetto
+ai dati strutturati.
+
+L'analisi preliminare ha individuato 437 note contenenti
+possibili date precise mediante espressioni regolari.
+
+Per ridurre il rischio di utilizzare informazioni
+identificative è stato introdotto un vocabolario
+controllato composto da 23 concetti clinici.
+
+Dalle note vengono estratti esclusivamente i termini
+appartenenti a tale vocabolario.
+
+| Caratteristica | Valore |
+|---|---:|
+| Note originali | 14.145 |
+| Note indicizzabili | 13.921 |
+| Note escluse | 224 |
+| Copertura | 98,42% |
+| Pazienti rappresentati | 4.063 |
+| Testi distinti dopo la preparazione | 2.676 |
+
+La rappresentazione ottenuta non conserva il testo
+originale, ma soltanto le menzioni dei concetti
+autorizzati.
+
+Questa scelta riduce il rischio di divulgazione,
+introducendo tuttavia una perdita di contesto
+semantico, in particolare riguardo alle negazioni.
+
+## 3. Architettura del sistema
+
+Il sistema è organizzato in moduli Python indipendenti.
+
+```mermaid
+flowchart TD
+    A[Domanda in italiano] --> B[Agente Qwen3]
+    B --> C[Text-to-SQL]
+    B --> D[RAG]
+    B --> E[Rifiuto]
+    C --> F[SQLite]
+    D --> G[BM25 e BGE-M3]
+    G --> H[Fusione RRF]
+    F --> I[Guardrail SQL]
+    H --> J[Aggregazione evidenze]
+    I --> K[Risposta]
+    J --> K
+    E --> K
+```
+
+Il modello generativo utilizzato è Qwen3 4B Instruct,
+eseguito mediante Ollama.
+
+Le comunicazioni con il modello avvengono tramite
+l'indirizzo locale 127.0.0.1 sulla porta 11434.
+
+Non vengono utilizzati servizi LLM esterni
+durante il funzionamento dell'applicazione.
+
+## 4. Agente di instradamento
+
+L'agente interpreta la domanda e produce una risposta
+JSON contenente il percorso selezionato.
+
+I percorsi disponibili sono:
+
+- sql: interrogazione dei dati strutturati;
+- rag: consultazione delle menzioni nelle note cliniche;
+- rifiuto: domanda non supportata o non autorizzata.
+
+Nel percorso RAG viene inoltre selezionato un concetto
+appartenente al vocabolario clinico.
+
+Lo schema JSON viene validato mediante Pydantic.
+
+L'agente non calcola direttamente i risultati e non
+dispone di accesso diretto al database.
+
+## 5. Text-to-SQL
+
+Il modello linguistico traduce la domanda in un piano
+strutturato, anziché generare direttamente codice SQL
+arbitrario.
+
+Il piano specifica:
+
+- operazione di aggregazione;
+- eventuale colonna numerica;
+- filtri binari;
+- eventuale anno;
+- eventuale raggruppamento.
+
+Le operazioni supportate sono:
+
+- COUNT(DISTINCT id_paziente);
+- COUNT(*);
+- AVG.
+
+Sono inoltre disponibili filtri clinici e temporali,
+combinazioni di condizioni mediante AND e raggruppamenti
+per anno o sesso.
+
+### 5.1 Generazione della query
+
+Il piano prodotto dal modello viene validato e
+convertito in una query parametrizzata mediante
+un compilatore implementato in Python.
+
+Ad esempio, la domanda:
+
+"Quanti pazienti sono ipertesi?"
+
+viene tradotta nella query:
+
+```sql
+SELECT COUNT(DISTINCT id_paziente)
+FROM visite
+WHERE ipertensione = ?
+HAVING COUNT(DISTINCT id_paziente) >= ?
+```
+
+con parametri 1 e 10.
+
+Il risultato viene calcolato da SQLite e formattato
+direttamente da Python.
+
+Il modello linguistico non genera il valore numerico
+della risposta.
+
+### 5.2 Gestione temporale
+
+Gli anni esplicitamente indicati in alcune formulazioni
+delle domande vengono estratti mediante espressioni
+regolari.
+
+Questo controllo deterministico riduce il rischio
+che il modello ometta il filtro temporale.
+
+Gli intervalli temporali e le formulazioni non
+riconosciute non sono supportati.
+
+## 6. Retrieval-Augmented Generation
+
+Il modulo RAG consente la ricerca di concetti clinici
+nelle note preparate.
+
+Ogni nota costituisce una singola unità documentale,
+considerata la ridotta lunghezza media dei testi.
+
+### 6.1 Ricerca lessicale
+
+La ricerca lessicale utilizza BM25Okapi, implementato
+attraverso la libreria rank-bm25.
+
+I documenti e le interrogazioni vengono tokenizzati
+mediante espressioni regolari.
+
+BM25 assegna un punteggio di rilevanza considerando
+la frequenza dei termini, la loro diffusione nel corpus
+e la lunghezza dei documenti.
+
+### 6.2 Ricerca semantica
+
+La ricerca semantica utilizza il modello BAAI/bge-m3
+attraverso Sentence Transformers.
+
+Ogni testo viene rappresentato mediante un embedding
+normalizzato di dimensione 1024.
+
+La similarità tra domanda e documento viene calcolata
+attraverso il prodotto scalare dei vettori normalizzati,
+equivalente alla similarità coseno.
+
+Per ridurre il costo computazionale, gli embedding
+vengono calcolati una sola volta per ciascun testo
+distinto e successivamente associati alle note
+corrispondenti.
+
+### 6.3 Fusione delle classifiche
+
+Le classifiche prodotte da BM25 e dalla ricerca
+semantica vengono combinate mediante una versione
+pesata di Reciprocal Rank Fusion:
+
+$$
+RRF(d) =
+\frac{0.8}{60+r_s(d)}
++
+\frac{0.2}{60+r_l(d)}
+$$
+
+dove r_s e r_l indicano rispettivamente il rango
+semantico e quello lessicale del documento.
+
+Il contributo lessicale viene considerato soltanto
+in presenza di termini condivisi con l'interrogazione.
+
+Ai documenti con punteggi identici viene assegnato
+lo stesso rango.
+
+I pesi utilizzati sono:
+
+| Parametro | Valore |
+|---|---:|
+| Peso semantico | 0,8 |
+| Peso lessicale | 0,2 |
+| Costante RRF | 60 |
+| Top-k | 50 |
+
+Dopo la fusione viene selezionata al massimo una nota
+per paziente, fino a raggiungere 50 pazienti distinti.
+
+### 6.4 Aggregazione e generazione
+
+Dalle note recuperate vengono conservate esclusivamente
+quelle contenenti il concetto cercato.
+
+Un concetto associato viene incluso nelle evidenze
+soltanto quando compare nelle note recuperate di
+almeno 10 pazienti distinti.
+
+Qwen3 riceve esclusivamente le evidenze aggregate.
+
+La generazione è vincolata mediante uno schema JSON
+costruito dinamicamente a partire dalle formulazioni
+consentite.
+
+Le risposte descrivono co-occorrenze testuali,
+non diagnosi confermate o correlazioni cliniche.
+
+## 7. Guardrail e privacy
+
+### 7.1 Protezione SQL
+
+Il database viene aperto in modalità di sola lettura
+con l'opzione mode=ro e il parametro query_only.
+
+Le query vengono costruite utilizzando:
+
+- operazioni di aggregazione autorizzate;
+- colonne appartenenti a liste consentite;
+- parametri SQL;
+- una soglia minima di 10 pazienti distinti.
+
+Per le medie, la soglia considera esclusivamente
+i pazienti associati a valori non mancanti.
+
+La protezione è implementata nel codice e non viene
+affidata unicamente alle istruzioni del modello.
+
+### 7.2 Controllo delle coorti
+
+È stato introdotto un controllo aggiuntivo per limitare
+la ricostruzione indiretta di piccoli gruppi attraverso
+interrogazioni successive.
+
+Il sistema conserva internamente le coorti associate
+ai risultati divulgati nella stessa istanza
+dell'assistente.
+
+Una nuova risposta viene bloccata quando la differenza
+non vuota rispetto a una coorte precedente riguarda
+meno di 10 pazienti distinti.
+
+Il controllo considera sia gli insiemi di pazienti
+sia le differenze tra gli insiemi di visite.
+
+Questa protezione può bloccare anche risultati SQL
+formalmente corretti.
+
+Non costituisce una garanzia completa contro attacchi
+di inferenza o ricostruzioni basate su combinazioni
+di più interrogazioni.
+
+### 7.3 Protezione delle informazioni testuali
+
+Il RAG utilizza esclusivamente termini appartenenti
+al vocabolario clinico controllato.
+
+Non vengono mostrate note individuali o identificativi
+dei pazienti.
+
+Le evidenze vengono aggregate prima di essere
+trasmesse al modello generativo.
+
+### 7.4 Esecuzione locale
+
+L'interfaccia Streamlit è configurata per essere
+accessibile soltanto attraverso l'indirizzo locale
+127.0.0.1.
+
+Il dataset, il database e gli indici locali sono
+esclusi dal repository mediante .gitignore.
+
+## 8. Valutazione Text-to-SQL
+
+Il benchmark comprende 75 domande:
+
+| Categoria | Numero |
+|---|---:|
+| Facile | 20 |
+| Medio | 20 |
+| Difficile | 20 |
+| Non risolvibili | 15 |
+| Totale | 75 |
+
+Le domande facili riguardano prevalentemente
+conteggi e medie.
+
+Le domande di difficoltà media introducono filtri
+clinici, temporali e raggruppamenti.
+
+Le domande difficili combinano più condizioni,
+aggregazioni e raggruppamenti.
+
+Per ciascuna delle 60 domande SQL è stata definita
+una query di riferimento indipendente dal compilatore.
+
+### 8.1 Metriche
+
+La metrica principale è l'execution accuracy:
+
+$$
+EA = \frac{N_{corrette}}{N_{totali}}
+$$
+
+Una risposta viene considerata corretta quando
+il risultato coincide con quello della query
+di riferimento, utilizzando una tolleranza
+numerica per i valori in virgola mobile.
+
+Gli errori di instradamento e i risultati bloccati
+dai guardrail vengono conteggiati come insuccessi
+nella valutazione end-to-end delle domande SQL.
+
+Sono inoltre misurati il tasso di instradamento
+corretto, il tasso di rifiuto delle domande non
+risolvibili e i tempi di elaborazione.
+
+Ogni domanda viene valutata con uno storico
+delle coorti inizialmente vuoto.
+
+### 8.2 Valutazione iniziale
+
+| Livello | Risposte corrette | Accuracy |
+|---|---:|---:|
+| Facile | 18/20 | 90,0% |
+| Medio | 17/20 | 85,0% |
+| Difficile | 11/20 | 55,0% |
+| Totale | 46/60 | 76,7% |
+
+L'analisi degli errori ha evidenziato:
+
+- instradamento errato di cinque domande;
+- omissione di alcuni filtri temporali;
+- introduzione di filtri binari non richiesti;
+- blocchi prudenziali dovuti ai controlli sulle coorti.
+
+### 8.3 Ottimizzazione
+
+A partire dagli errori osservati sono stati introdotti
+quattro interventi:
+
+1. Inserimento delle colonne disponibili nel prompt
+   dell'agente di instradamento.
+2. Miglioramento dell'estrazione degli anni.
+3. Rappresentazione dei filtri mediante una lista
+   di condizioni esplicite.
+4. Normalizzazione della colonna numerica nelle
+   operazioni di conteggio.
+
+I guardrail di privacy sono rimasti invariati.
+
+### 8.4 Valutazione successiva all'ottimizzazione
+
+| Livello | Risposte corrette | Accuracy |
+|---|---:|---:|
+| Facile | 19/20 | 95,0% |
+| Medio | 20/20 | 100,0% |
+| Difficile | 16/20 | 80,0% |
+| Totale | 55/60 | 91,7% |
+
+| Metrica | Iniziale | Ottimizzata |
+|---|---:|---:|
+| Execution accuracy | 76,7% | 91,7% |
+| Routing SQL | 91,7% | 100,0% |
+| Rifiuti corretti | 15/15 | 15/15 |
+| Tempo medio SQL | 5,51 s | 7,36 s |
+| Tempo medio rifiuto | 1,94 s | 1,88 s |
+| Errori tecnici | 0 | 0 |
+
+L'execution accuracy aumenta di 15 punti percentuali.
+
+Dei cinque insuccessi residui, due riguardano
+interrogazioni sulla pressione diastolica e tre
+corrispondono a risultati non divulgabili.
+
+Nei test diagnostici precedenti, le tre interrogazioni
+non divulgabili erano state tradotte correttamente,
+ma bloccate dal controllo delle coorti.
+
+L'aumento dell'accuratezza è accompagnato da un
+incremento del tempo medio di elaborazione.
+
+La seconda valutazione è stata effettuata sullo
+stesso benchmark utilizzato per l'analisi degli errori
+e non costituisce pertanto una verifica indipendente.
+
+## 9. Valutazione RAG
+
+La valutazione del retrieval considera tutti
+i 23 concetti del vocabolario clinico.
+
+Un risultato è considerato pertinente quando
+contiene una menzione esatta del concetto cercato.
+
+La Precision@50 è calcolata come:
+
+$$
+P@50 = \frac{N_{pertinenti}}{50}
+$$
+
+È inoltre misurato un recupero normalizzato rispetto
+al massimo numero di pazienti pertinenti recuperabili
+entro il limite dei 50 risultati.
+
+| Metrica | Risultato |
+|---|---:|
+| Concetti valutati | 23 |
+| Precision@50 media | 88,87% |
+| Recupero normalizzato | 92,00% |
+| Aggregazioni corrette | 23/23 |
+| Concetti non supportati rifiutati | 3/3 |
+| Tempo indicizzazione | 82,93 s |
+| Tempo medio retrieval | 52,2 ms |
+
+La correttezza delle aggregazioni è verificata
+confrontando le evidenze prodotte dal sistema
+con quelle calcolate indipendentemente sui
+documenti recuperati.
+
+La valutazione misura la corrispondenza delle
+menzioni testuali e non la rilevanza clinica
+o la qualità semantica complessiva delle risposte.
+
+## 10. Separazione per paziente
+
+È stata effettuata una separazione riproducibile
+del dataset utilizzando il seed 42 e una proporzione
+80/20 a livello di paziente.
+
+| Caratteristica | Sviluppo | Test |
+|---|---:|---:|
+| Pazienti | 3.283 | 821 |
+| Visite | 11.314 | 2.831 |
+
+Nessun paziente compare in entrambi i sottoinsiemi.
+
+I modelli utilizzati sono preaddestrati e non sono
+state effettuate procedure di fine-tuning.
+
+La separazione è stata introdotta dopo lo sviluppo
+per effettuare una valutazione supplementare.
+
+Poiché il dataset completo era già stato utilizzato
+durante la progettazione, il sottoinsieme di test
+non può essere considerato completamente indipendente.
+
+### 10.1 Text-to-SQL sul sottoinsieme di test
+
+Sul sottoinsieme di test, 56 delle 60 query
+di riferimento restituiscono risultati dopo
+l'applicazione della soglia minima.
+
+Le altre quattro vengono valutate separatamente
+in termini di mancata divulgazione.
+
+| Livello | Risposte corrette | Accuracy |
+|---|---:|---:|
+| Facile | 19/20 | 95,0% |
+| Medio | 17/19 | 89,5% |
+| Difficile | 14/17 | 82,4% |
+| Totale | 50/56 | 89,3% |
+
+Tutti e quattro i casi privi di risultati divulgabili
+non hanno prodotto informazioni.
+
+Il tempo medio di elaborazione delle 56 domande
+valutabili è pari a 7,47 secondi.
+
+### 10.2 RAG sul sottoinsieme di test
+
+L'indice RAG viene ricostruito utilizzando
+esclusivamente le note dei pazienti di test.
+
+| Metrica | Dataset completo | Test |
+|---|---:|---:|
+| Note indicizzate | 13.921 | 2.794 |
+| Pazienti indicizzati | 4.063 | 813 |
+| Testi distinti | 2.676 | 953 |
+| Precision@50 | 88,87% | 86,09% |
+| Recupero normalizzato | 92,00% | 98,33% |
+| Aggregazioni corrette | 23/23 | 23/23 |
+| Rifiuti corretti | 3/3 | 3/3 |
+| Tempo indicizzazione | 82,93 s | 25,00 s |
+| Tempo medio retrieval | 52,2 ms | 47,5 ms |
+
+Il sistema mantiene prestazioni comparabili
+anche sul sottoinsieme di test.
+
+## 11. Interfaccia e test automatici
+
+L'applicazione presenta un'interfaccia conversazionale
+realizzata mediante Streamlit.
+
+Per ogni risposta vengono mostrati il risultato,
+la modalità di interrogazione e il tempo di elaborazione.
+
+L'indice RAG viene inizializzato alla prima richiesta
+che ne necessita e mantenuto in memoria per le
+interazioni successive.
+
+La versione finale contiene 29 test automatici
+realizzati mediante pytest.
+
+| Componente | Test superati |
+|---|---:|
+| Comunicazione e validazione Ollama | 6/6 |
+| Preparazione e aggregazione RAG | 7/7 |
+| Interrogazioni SQL | 8/8 |
+| Controllo delle coorti | 5/5 |
+| Integrazione privacy SQL | 3/3 |
+| Totale | 29/29 |
+
+I test utilizzano dati sintetici e componenti simulati,
+senza richiedere l'accesso a dati clinici reali.
+
+## 12. Riproducibilità
+
+Gli esperimenti sono stati effettuati su Windows 11,
+utilizzando un ambiente Python virtuale.
+
+| Componente | Versione |
 |---|---|
-| Lettura | PyMuPDF, testo estratto a blocchi per pagina; i titoli a lettere spaziate ("T E X T") vengono ricompattati |
-| Chunking | Pagine brevi intere; pagine lunghe divise in finestre da 450 token con 75 di sovrapposizione, usando gli offset del tokenizer |
-| Retrieval semantico | `BAAI/bge-m3` (multilingue), similarità coseno |
-| Retrieval lessicale | TF-IDF su unigrammi e bigrammi, con i nomi dei mesi italiani e inglesi normalizzati |
-| Fusione | Reciprocal Rank Fusion pesata (0,8 semantico, 0,2 lessicale, k = 60); top-4 passaggi |
-| Generazione | `Qwen/Qwen3-4B-Instruct-2507` in fp16 sulla GPU di Colab, decoding greedy |
-| Citazioni | L'LLM risponde in JSON `{"risposta", "fonte": "DOC_A"}`; il codice verifica che l'etichetta esista |
-| Interfaccia | Ciclo `input()` nel notebook; ogni domanda indipendente |
+| Python | 3.12.10 |
+| SQLite | 3.49.1 |
+| Ollama | 0.40.19 |
+| PyTorch | 2.15.0 |
+| Sentence Transformers | 5.1.2 |
+| Transformers | 4.57.1 |
+| Hugging Face Hub | 0.36.2 |
+| Pandas | 3.1.2 |
+| NumPy | 2.5.5 |
+| rank-bm25 | 0.2.2 |
+| Pydantic | 2.14.4 |
+| Streamlit | 1.67.0 |
+| Pytest | 9.2.0 |
 
-### 2.2 Punti di forza
+Modello generativo:
 
-- Retrieval ibrido ben costruito: la parte lessicale recupera nomi, sigle e date che gli
-  embedding trovano male.
-- Chunking basato sui token, con i confini dei token esatti e senza mescolare pagine diverse.
-- Citazioni verificate dal codice: il modello non può inventare un numero di pagina.
-- Il sistema sa astenersi ("Non ho informazioni sufficienti nei documenti forniti").
+- qwen3:4b-instruct
+- ID Ollama: 0edcdef34593
+- Temperatura: 0
+- Seed: 42
+- Finestra di contesto: 4096 token
 
-### 2.3 Problemi riscontrati
+Modello di embedding:
 
-Il codice del notebook è stato eseguito su due PDF di prova, sostituendo soltanto i modelli
-pesanti con versioni finte: **27 test superati su 30**. I problemi emersi, insieme a quelli
-trovati leggendo il codice:
+- BAAI/bge-m3
+- Revisione: 5617a9f61b028005a4858fdac845db406aefb181
+- Dimensione embedding: 1024
+- Batch size: 16
+- Dispositivo: CPU
 
-1. **Parsing del JSON fragile.** Se il modello scrive una frase prima del JSON
-   ("Ecco: {...}") o restituisce `"fonte": null` insieme a una risposta valida, la risposta
-   va persa e compare "Formato non valido".
-2. **Una sola fonte per risposta.** Le domande che richiedono più pagine (es. "Quando si
-   presentano i progetti?", pagine 14 e 15) possono citarne una sola.
-3. **Valutazione poco probante.** Sul PDF del corso ci sono 18 chunk e ne vengono recuperati 4
-   (oltre il 20% del documento). Il risultato di 11/12 è quindi poco significativo, e le prove
-   sono scritte sullo stesso documento su cui è stato regolato il prompt.
-4. **Chunking mai eseguito davvero.** Il chunk più lungo del PDF del corso ha 322 token, sotto
-   la soglia di 450. Inoltre l'`assert` di controllo confrontava con 8192, il limite del
-   modello, e non con 450.
-5. **Dipendenza dalla GPU.** Qwen3-4B in fp16 occupa circa 8 GB: serve Colab, oppure una GPU
-   con più memoria di quella disponibile in locale (RTX 4060, 8 GB).
-6. Dettagli minori: import duplicati; ricerca ripetuta nella chat quando la risposta non era
-   valida; un numero di citazione (es. "[2]") mostrato con una sola fonte.
+Il repository contiene requirements.txt e
+requirements-lock.txt per documentare le dipendenze.
 
----
+Gli script di valutazione permettono di ripetere
+gli esperimenti utilizzando il dataset originale.
 
-## 3. Architettura
+I tempi riportati dipendono dall'ambiente hardware,
+dallo stato di caricamento dei modelli e dalle
+risorse disponibili durante l'esecuzione.
 
-```
-            ┌──────────────── indicizzazione (una volta per PDF, in cache) ────────────────┐
-PDF ──► pagine (PyMuPDF) ──► chunk (450 token, overlap 75) ──► embedding BGE-M3 + TF-IDF
-                                                                          │
-domanda ──────────────────────────────► ricerca ibrida RRF ──► top-k passaggi
-                                                                          │
-                  LLM Groq, output JSON vincolato ◄───────────────────────┘
-                                │
-          {"risposta": "... [DOC_A] ...", "fonti": ["DOC_A", "DOC_C"]}
-                                │
-          verifica e rinumerazione delle citazioni ──► risposta con [1] [2] + file, pagina,
-                                                       anteprima della pagina evidenziata
-```
+## 13. Limiti e sviluppi futuri
 
-| File | Ruolo |
-|---|---|
-| `rag/pdf.py` | Estrazione del testo per pagina (dal notebook); anteprima della pagina con il passaggio evidenziato |
-| `rag/index.py` | Chunking, embedding con cache su disco, TF-IDF, ricerca ibrida RRF (dal notebook, riorganizzato in una classe `Indice`) |
-| `rag/llm.py` | Chiamata a Groq con output JSON vincolato e gestione degli errori |
-| `rag/chat.py` | Prompt, verifica delle fonti, numerazione delle citazioni |
-| `rag/config.py` | Tutti i parametri in un solo punto |
-| `app.py` | Interfaccia Streamlit |
-| `notebook/ChatBot_RAG.ipynb` | La stessa pipeline passo per passo; importa `rag/`, quindi resta allineato all'app |
-| `eval.py` | Le 12 prove del notebook originale (retrieval e risposte) |
-| `tests/test_rag.py` | 30 test offline |
+Il sistema presenta alcuni limiti.
 
-La logica è separata dall'interfaccia: `rag/` non dipende da Streamlit e viene usato
-identico dall'app, dal notebook, dalla valutazione e dai test.
+Il Text-to-SQL supporta un insieme circoscritto
+di interrogazioni. Operazioni SQL più complesse,
+confronti temporali e interrogazioni longitudinali
+non sono attualmente implementati.
 
----
+La rappresentazione delle note mediante vocabolario
+controllato non conserva negazioni e relazioni
+semantiche complete.
 
-## 4. Modifiche e motivazioni
+Le risposte RAG sono limitate alle co-occorrenze
+dei concetti nelle note recuperate e non descrivono
+necessariamente l'intero dataset.
 
-### 4.1 Generazione via Groq invece di Qwen in locale
-- **Cosa:** la risposta è generata da un modello ospitato da Groq, via API gratuita. Il
-  retrieval resta interamente locale. Il modello predefinito è `openai/gpt-oss-120b`, ma si
-  può scegliere qualunque modello disponibile dal menu, letto dall'API.
-- **Perché:**
-  - modelli molto più capaci di un 4B;
-  - nessuna GPU necessaria per generare, quindi l'app gira su un normale PC;
-  - Groq è molto veloce.
-- **Alternative considerate:**
-  - *Gemini* (Google AI Studio): usato nella versione completa, ma nelle prove reali il
-    piano gratuito ha restituito spesso il 503 (modello sovraccarico) e risposte lente;
-  - *OpenRouter (modelli `:free`)*: solo 50 richieste al giorno senza credito;
-  - *Mistral*: valido, ma serve verificare il numero di telefono.
-- **Compromessi:**
-  - serve una connessione;
-  - il piano gratuito ha limiti di richieste al minuto e al giorno, ma sono per modello:
-    se si esauriscono si può cambiare modello.
-- Qwen in locale resta un possibile sviluppo futuro (§7).
+I controlli sulle coorti possono causare rifiuti
+prudenziali e non garantiscono protezione completa
+contro inferenze ottenute combinando più interrogazioni,
+sessioni differenti o informazioni provenienti
+dalle due pipeline.
 
-### 4.2 Ragionamento al minimo
-- **Cosa:** per i modelli `gpt-oss`, che ragionano prima di rispondere, la richiesta imposta
-  `reasoning_effort="low"`.
-- **Perché:** per estrarre una risposta da 4 passaggi non serve un ragionamento lungo, e
-  riducendolo la risposta arriva molto prima. È la stessa lezione imparata con Gemini nella
-  versione completa, dove il ragionamento predefinito rendeva le risposte lente.
+## 14. Conclusioni
 
-### 4.3 Output strutturato e parsing tollerante
-- **Cosa:** lo schema della risposta è definito con Pydantic (`RispostaLLM`) e passato a Groq
-  come `json_schema`, con ripiego su `json_object` per i modelli che non lo supportano. Se
-  comunque arriva testo intorno al JSON, `estrai_json` recupera il primo oggetto valido. Se
-  il formato resta errato, viene fatto un secondo tentativo.
-- **Perché:** risolve i due casi fragili del punto 2.3.1, che ora sono coperti da test.
+ATLAS realizza un sistema di consultazione in lingua
+italiana del dataset WINCARE mediante l'integrazione
+di un agente locale, Text-to-SQL e ricerca ibrida RAG.
 
-### 4.4 Più fonti per risposta, citazioni nel testo
-- **Cosa:** lo schema è `{"risposta": str, "fonti": [str]}`. Il modello cita `[DOC_X]` nel
-  testo, accanto all'affermazione. Il codice poi:
-  - scarta le etichette inventate;
-  - rinumera le citazioni [1], [2], … in ordine di comparsa;
-  - associa a ciascuna il suo file e la sua pagina.
+L'architettura separa l'interpretazione linguistica
+dall'esecuzione delle interrogazioni e applica
+controlli deterministici alla divulgazione dei risultati.
 
-  Una risposta senza alcuna fonte valida non viene più buttata via: viene mostrata con un
-  avviso e con i passaggi recuperati, perché l'utente possa verificarla.
-- **Perché:**
-  - le domande che richiedono più pagine o più file ora sono gestite;
-  - la citazione accanto a ogni affermazione rende la verifica più semplice.
+La valutazione finale sul dataset completo raggiunge
+un'execution accuracy del 91,7%, con il riconoscimento
+corretto delle 15 domande non risolvibili.
 
-### 4.5 Domande indipendenti
-- **Cosa:** ogni domanda viene cercata nei documenti così com'è, con una sola chiamata
-  all'LLM. La chat mostra la cronologia, ma non la usa.
-- **Perché:**
-  - è il comportamento del notebook di partenza;
-  - dimezza le chiamate rispetto alla memoria della versione completa (dove ogni domanda di
-    seguito veniva prima riscritta dall'LLM);
-  - ogni risposta dipende solo dalla domanda e dai documenti, quindi è più facile da
-    spiegare e da valutare.
-- **Compromesso:** le domande di seguito ("e la seconda?") non funzionano. Bisogna scrivere
-  ogni domanda per intero.
+La valutazione RAG raggiunge una Precision@50 media
+dell'88,87% e la verifica delle aggregazioni risulta
+corretta per tutti i 23 concetti considerati.
 
-### 4.6 Cache degli embedding e BGE-M3 sulla GPU
-- **Cosa:** gli embedding di ogni PDF vengono salvati in `.cache/`. La chiave è l'hash del
-  contenuto del file insieme al modello e ai parametri di chunking. BGE-M3 usa la GPU in
-  mezza precisione se disponibile (circa 1,1 GB di VRAM), altrimenti la CPU.
-- **Perché:**
-  - ricaricare lo stesso PDF, anche rinominato, è immediato;
-  - se cambiano i parametri, la cache si invalida da sola.
-
-### 4.7 Correzione SSL
-- **Cosa:** `truststore.inject_into_ssl()` all'avvio del pacchetto.
-- **Perché:** sul PC di sviluppo Python non riusciva a verificare il certificato di
-  huggingface.co (`CERTIFICATE_VERIFY_FAILED`), mentre `curl` e `pip` funzionavano. Con
-  truststore Python usa l'archivio dei certificati di Windows.
-
-### 4.8 Interfaccia Streamlit
-- **Scelta:** Streamlit e non Gradio, per la flessibilità grafica. L'app gira in locale; su
-  Colab Streamlit è scomodo, per questo esiste anche il notebook.
-- **Elementi principali:**
-  - più PDF caricabili insieme, con il numero di pagine e di passaggi per ciascuno e un
-    avviso per le pagine senza testo (scansioni);
-  - chiave Groq da `.env` oppure inserita nella sessione, e menu dei modelli;
-  - impostazioni avanzate (top-k, visualizzazione di tutti i passaggi);
-  - stato dell'elaborazione per fasi: ricerca, generazione;
-  - citazioni come chip, e per ogni fonte una scheda con l'**immagine della pagina** e il
-    passaggio **evidenziato in giallo** (`search_for` + `add_highlight_annot` di PyMuPDF),
-    più i punteggi semantico, lessicale e RRF;
-  - errori in italiano con il pulsante "Riprova";
-  - tema chiaro con un solo colore d'accento e caratteri Inter e Fraunces.
-- **Sicurezza:**
-  - il testo generato viene mostrato con l'HTML disattivato (escape);
-  - il server ascolta solo su `localhost`;
-  - la chiave non viene mai scritta nel codice.
-
-### 4.9 Altre correzioni
-- `assert` sul chunking rimosso: il controllo reale (≤ 450 token) è ora nei test.
-- Le domande vuote vengono rifiutate.
-- Timeout di 60 s e fino a 2 nuovi tentativi automatici per gli errori temporanei di Groq.
-- Codice organizzato in un pacchetto, con i parametri raccolti in `config.py`.
-
----
-
-## 5. Prima e dopo
-
-| Aspetto | Notebook di partenza | Versione semplificata |
-|---|---|---|
-| Esecuzione | Solo Colab con GPU T4 | PC locale (app) oppure Colab/Jupyter (notebook) |
-| Generazione | Qwen3-4B locale, fp16 | Groq via API gratuita, modello scelto da un menu |
-| Formato risposta | JSON libero, parsing fragile | JSON vincolato da schema + parsing tollerante + secondo tentativo |
-| Fonti per risposta | Una | Una o più, citate nel testo e rinumerate |
-| Risposta senza fonte | Persa ("Formato non valido") | Mostrata con avviso e passaggi |
-| Conversazione | Domande indipendenti | Domande indipendenti (invariato) |
-| Interfaccia | `input()` testuale | Streamlit con anteprima delle pagine evidenziate |
-| Embedding | Ricalcolati a ogni esecuzione, CPU | Cache su disco, GPU se disponibile |
-| Più documenti | Supportati, mai provati | Provati nei test e nell'interfaccia |
-| Test | 12 prove di retrieval su un solo PDF | 30 test automatici offline + prove di retrieval e risposte |
-| Struttura | Un notebook | Pacchetto `rag/` riusato da app, notebook, valutazione e test |
-| Retrieval (BGE-M3 + TF-IDF + RRF) | — | Invariato nella logica e nei parametri |
-
----
-
-## 6. Valutazione
-
-### 6.1 Test automatici
-`tests/test_rag.py` contiene 30 test che non usano modelli né rete: due PDF generati al
-volo, un embedder finto e un LLM finto che restituisce uscite scelte dal test. Verificano:
-- l'estrazione delle pagine, con lo scarto delle pagine vuote e la numerazione originale;
-- il chunking: limite di token, copertura dell'intera pagina, sovrapposizione;
-- la cache degli embedding;
-- il retrieval su più file e la normalizzazione dei mesi;
-- il parsing tollerante del JSON;
-- la conversione e la validazione delle citazioni;
-- le domande indipendenti, con una sola chiamata all'LLM;
-- il ragionamento minimo e lo schema JSON inviati a Groq;
-- il rendering della pagina evidenziata.
-
-**Risultato: 30/30 superati**, compresi i due casi che facevano fallire il notebook di
-partenza.
-
-### 6.2 Prova dell'interfaccia
-L'app è stata provata nel browser con due PDF di prova (programma del corso e regolamento
-d'esame):
-- caricamento e indicizzazione di più file;
-- errore per chiave mancante, con il pulsante "Riprova".
-
-Il notebook è stato eseguito fino alla cella del modello.
-
-### 6.3 Prova con Groq *(da completare)*
-Risposte reali con la chiave Groq: correttezza, fonti citate, tempi.
-
-### 6.4 Retrieval sul PDF del corso *(da completare)*
-Da eseguire con `eval.py` su `TextMining_2026-27_DayOne.pdf`. Il riferimento è il
-notebook originale: 11/12.
-
----
-
-## 7. Limiti e sviluppi futuri
-
-- **OCR** per i PDF scansionati: oggi le pagine senza testo vengono solo segnalate.
-- **Memoria della conversazione**: disponibile nella versione completa (riscrittura della
-  domanda con la cronologia).
-- **Qwen in locale** come alternativa a Groq (quantizzato a 4 bit per stare negli 8 GB), per
-  un funzionamento completamente offline.
-- **Reranker** (es. un cross-encoder) sui primi 10–20 risultati, prima di passarne 4 all'LLM.
-- **Valutazione più ampia:** più documenti, domande scritte da chi non ha costruito il
-  sistema, metriche automatiche di fedeltà della risposta.
-- **Pagine "onnipresenti":** nel PDF del corso una pagina di riepilogo compariva in quasi tutti
-  i risultati. Rimuovere intestazioni e piè di pagina ripetuti aiuterebbe.
-
----
-
-## 8. Come eseguire
-
-Vedi `README.md`. In breve, dalla cartella `ChatBot_semplice`:
-```powershell
-..\.venv\Scripts\streamlit run app.py          # interfaccia
-..\.venv\Scripts\python -m pytest -q           # test
-..\.venv\Scripts\python eval.py DayOne.pdf     # valutazione
-```
+I risultati mostrano la fattibilità di un assistente
+locale basato su un modello linguistico di dimensioni
+contenute, utilizzando un'architettura modulare
+e risorse computazionali accessibili.

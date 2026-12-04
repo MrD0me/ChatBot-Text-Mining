@@ -2,7 +2,6 @@
 """Generazione locale tramite Ollama."""
 
 import json
-import re
 from http.client import HTTPConnection, HTTPException
 
 from pydantic import BaseModel
@@ -14,35 +13,6 @@ class ErroreLLM(Exception):
 
 class RispostaNonValida(ErroreLLM):
     """Risposta JSON assente o non conforme."""
-
-
-def estrai_json(testo: str) -> dict:
-    testo = re.sub(
-        r"^```(?:json)?\s*|\s*```$",
-        "",
-        (testo or "").strip()
-    ).strip()
-
-    try:
-        dati = json.loads(testo)
-        if isinstance(dati, dict):
-            return dati
-    except json.JSONDecodeError:
-        pass
-
-    decoder = json.JSONDecoder()
-
-    for inizio in (m.start() for m in re.finditer(r"\{", testo)):
-        try:
-            dati, _ = decoder.raw_decode(testo[inizio:])
-            if isinstance(dati, dict):
-                return dati
-        except json.JSONDecodeError:
-            continue
-
-    raise RispostaNonValida(
-        "Il modello non ha restituito un JSON valido."
-    )
 
 
 class OllamaLLM:
