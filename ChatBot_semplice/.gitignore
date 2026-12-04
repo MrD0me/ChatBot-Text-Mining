@@ -1,7 +1,23 @@
-.env
+# Ambiente Python
 .venv/
-.cache/
 __pycache__/
 *.pyc
 .pytest_cache/
 .ipynb_checkpoints/
+
+# Configurazioni locali
+.env
+.env.*
+.cache/
+
+# Dati clinici e indici locali
+/data/
+*.csv
+*.db
+*.sqlite
+*.sqlite3
+*.parquet
+*.npy
+*.npz
+*.pkl
+*.pickle
