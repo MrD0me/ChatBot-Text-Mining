@@ -15,11 +15,61 @@ le domande verso tre percorsi:
 
 Nel percorso SQL, il modello genera un piano JSON
 validato mediante Pydantic. Il piano viene convertito
-in una query SQL parametrizzata ed eseguito su SQLite.
+in una query SQL parametrizzata ed eseguita su SQLite.
 
 Nel percorso RAG, la ricerca combina BM25 e BGE-M3
 mediante Reciprocal Rank Fusion. Le evidenze recuperate
 vengono aggregate prima della generazione della risposta.
+
+## Domande supportate
+
+### Dati strutturati (SQL)
+
+Il piano SQL ammette tre operazioni:
+
+- numero di pazienti distinti;
+- numero di visite;
+- media di una colonna numerica (età alla visita,
+  pressione, frequenza cardiaca, peso, altezza, BMI,
+  esami del sangue, frazione di eiezione, IMT carotideo,
+  numero di classi di farmaci).
+
+Le operazioni possono essere combinate con:
+
+- filtri presente/assente su diagnosi, classi di farmaci
+  e cambio di terapia, uniti in AND;
+- un solo anno di visita;
+- un raggruppamento per anno della visita o per sesso.
+
+L'anno viene riconosciuto quando compare alla fine
+della domanda ("... nel 2016?", "... nell'anno 2016?")
+oppure all'inizio ("Nel 2016, ...").
+
+Non sono supportati, e vengono quindi rifiutati:
+intervalli di anni, confronti, percentuali, soglie
+sui valori numerici (per esempio "eGFR sotto 60"),
+fasce d'età, minimi e massimi, filtri per sesso
+e la colonna sul fumo.
+
+### Note cliniche (RAG)
+
+Il percorso RAG risponde a domande su uno dei 23 concetti
+del vocabolario controllato (per esempio dispnea, edemi,
+dolore toracico, ecg, dieta) e riporta gli altri concetti
+che compaiono nelle stesse note.
+
+Le note non vengono mostrate né riassunte: la risposta
+elenca soltanto concetti presenti nelle note recuperate
+di almeno 10 pazienti distinti.
+
+### Messaggi di risposta
+
+| Messaggio | Significato |
+|---|---|
+| Non sono disponibili informazioni sufficienti per rispondere. | Domanda rifiutata dall'agente o non traducibile in un piano SQL supportato. |
+| Non posso fornire un risultato per questa richiesta. | Risultato nascosto dalla soglia di 10 pazienti o dal controllo delle coorti. |
+| Non sono disponibili evidenze sufficienti. | Concetto RAG presente nelle note di meno di 10 pazienti tra quelli recuperati. |
+| Impossibile elaborare la richiesta. | Errore tecnico (Ollama non raggiungibile, risposta del modello non valida, database mancante). |
 
 ## Requisiti
 
@@ -34,12 +84,17 @@ utilizzando la CPU per il modello di embedding.
 
 ## Installazione
 
-Clonare il repository e selezionare il branch wincare:
+Clonare il repository ed entrare nella cartella
+del chatbot:
 
 ```powershell
-git clone -b wincare https://github.com/MrD0me/ChatBot-Text-Mining.git
-cd ChatBot-Text-Mining/ChatBot_semplice
+git clone https://github.com/MrD0me/ChatBot-Text-Mining.git
+cd ChatBot-Text-Mining/ChatBot
 ```
+
+La versione aggiornata si trova sul branch main.
+Il branch wincare contiene una versione precedente,
+con il codice nella cartella ChatBot_semplice.
 
 Creare l'ambiente virtuale e installare le dipendenze:
 
@@ -65,11 +120,12 @@ Scaricare il modello di embedding:
 
 I download iniziali richiedono una connessione Internet.
 Durante l'interrogazione dei dati vengono utilizzati
-esclusivamente i modelli locali.
+esclusivamente i modelli locali: l'indice RAG carica
+BGE-M3 soltanto dalla cache locale.
 
 ## Preparazione del dataset
 
-Creare la cartella data e inserirvi il file:
+Creare la cartella data dentro ChatBot e inserirvi il file:
 
 ```text
 data/wincare_visite_anonym.csv
@@ -83,6 +139,7 @@ Generare il database SQLite:
 
 Il dataset e il database devono rimanere locali
 e non devono essere pubblicati nel repository.
+La cartella data è esclusa tramite .gitignore.
 
 ## Avvio
 
@@ -96,9 +153,14 @@ L'interfaccia è disponibile all'indirizzo:
 
 http://127.0.0.1:8501
 
-La prima richiesta RAG comporta la costruzione
-dell'indice. Le richieste successive riutilizzano
-l'indice mantenuto in memoria.
+Il file .streamlit/config.toml limita il server
+all'indirizzo locale 127.0.0.1.
+
+La prima richiesta RAG di ogni sessione del browser
+comporta la costruzione dell'indice. Le richieste
+successive della stessa sessione riutilizzano l'indice
+mantenuto in memoria; ricaricando la pagina l'indice
+viene ricostruito.
 
 ## Esempi di domande
 
@@ -111,29 +173,40 @@ l'indice mantenuto in memoria.
 ## Struttura del progetto
 
 ```text
-ChatBot_semplice/
-├── app.py
-├── benchmark.py
-├── eval.py
-├── eval_rag.py
-├── eval_split.py
+ChatBot/
+├── .streamlit/
+│   └── config.toml        # tema e server solo su 127.0.0.1
+├── app.py                 # interfaccia Streamlit
+├── benchmark.py           # 60 domande SQL e 15 non risolvibili
+├── eval.py                # valutazione Text-to-SQL
+├── eval_rag.py            # valutazione del retrieval sulle note
+├── eval_split.py          # valutazione sul sottoinsieme di test
+├── pyproject.toml         # configurazione di pytest
 ├── requirements.txt
 ├── requirements-lock.txt
+├── README.md
+├── RELAZIONE.md           # relazione tecnica
+├── data/                  # dataset e database locali, non versionati
 ├── rag/
-│   ├── agent.py
-│   ├── config.py
-│   ├── dataset.py
-│   ├── llm.py
-│   ├── note.py
-│   ├── note_chat.py
-│   ├── note_index.py
-│   ├── note_search.py
-│   ├── privacy.py
-│   ├── split.py
-│   ├── sql.py
-│   ├── text_to_sql.py
-│   └── wincare.py
+│   ├── agent.py           # instradamento sql / rag / rifiuto
+│   ├── config.py          # parametri del retrieval
+│   ├── dataset.py         # caricamento CSV e creazione SQLite
+│   ├── llm.py             # client Ollama con output JSON
+│   ├── note.py            # vocabolario controllato delle note
+│   ├── note_chat.py       # risposta RAG vincolata
+│   ├── note_index.py      # indice BM25 + BGE-M3 con RRF
+│   ├── note_search.py     # aggregazione delle evidenze
+│   ├── privacy.py         # controllo delle coorti
+│   ├── split.py           # separazione per paziente
+│   ├── sql.py             # piano SQL, compilatore, sola lettura
+│   ├── text_to_sql.py     # traduzione domanda → piano SQL
+│   └── wincare.py         # assistente e formattazione risposte
 └── tests/
+    ├── test_note_rag.py
+    ├── test_ollama.py
+    ├── test_privacy.py
+    ├── test_sql.py
+    └── test_sql_privacy.py
 ```
 
 ## Privacy
@@ -144,7 +217,8 @@ Il sistema implementa:
 - operazioni SQL limitate e parametrizzate;
 - restituzione di risultati aggregati;
 - soglia minima di 10 pazienti distinti;
-- controllo delle differenze tra coorti SQL;
+- controllo delle differenze tra coorti SQL,
+  valido all'interno della stessa sessione del browser;
 - vocabolario clinico controllato per le note;
 - elaborazione locale tramite Ollama.
 
@@ -175,7 +249,11 @@ Separazione e valutazione per paziente:
 .\.venv\Scripts\python.exe eval_rag.py --split
 ```
 
-Test automatici:
+Gli script salvano i risultati in data/risultati_benchmark.json
+e data/risultati_split.json.
+
+Test automatici (dati sintetici, non richiedono
+il dataset né Ollama):
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
@@ -208,12 +286,24 @@ dell'installazione: occorre verificarne la corrispondenza.
 ## Limiti
 
 Il Text-to-SQL supporta un insieme circoscritto
-di operazioni, filtri e raggruppamenti.
+di operazioni, filtri e raggruppamenti (vedi
+"Domande supportate").
+
+Lo stesso messaggio di rifiuto viene usato sia quando
+il dataset non contiene l'informazione richiesta sia
+quando l'informazione è presente ma l'operazione non
+è supportata dal sistema.
 
 La rappresentazione delle note mediante vocabolario
-controllato comporta una perdita di contesto semantico.
-Le risposte RAG descrivono menzioni testuali e non
-diagnosi cliniche confermate.
+controllato comporta una perdita di contesto semantico:
+le negazioni non vengono distinte, per cui
+"nega dolore toracico" conta come menzione
+di dolore toracico. Le risposte RAG descrivono
+menzioni testuali e non diagnosi cliniche confermate.
+
+Le co-occorrenze RAG sono calcolate sui 50 pazienti
+recuperati, non su tutte le note che contengono
+il concetto.
 
 I controlli sulle coorti sono conservativi e non
 garantiscono una protezione completa contro inferenze

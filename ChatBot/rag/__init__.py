@@ -1,4 +1,4 @@
-"""Chatbot RAG su PDF: estrazione, indice ibrido, generazione via API."""
+"""Assistente WINCARE: agente, Text-to-SQL e RAG sulle note, con modelli locali."""
 
 try:
     # Su alcuni PC Windows (antivirus che ispeziona HTTPS, proxy) Python non

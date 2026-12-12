@@ -208,11 +208,19 @@ Gli anni esplicitamente indicati in alcune formulazioni
 delle domande vengono estratti mediante espressioni
 regolari.
 
+L'anno viene riconosciuto quando compare alla fine
+della domanda, preceduto da "nel", "nell'anno",
+"durante il" o "per l'anno", oppure all'inizio
+nella forma "Nel 2016, ...".
+
 Questo controllo deterministico riduce il rischio
 che il modello ometta il filtro temporale.
+Se il modello propone un anno diverso da quello
+estratto, il piano viene scartato.
 
-Gli intervalli temporali e le formulazioni non
-riconosciute non sono supportati.
+Gli intervalli temporali, le domande con più anni,
+i confronti ("prima", "dopo", "rispetto") e le
+formulazioni non riconosciute non sono supportati.
 
 ## 6. Retrieval-Augmented Generation
 
@@ -294,11 +302,17 @@ Un concetto associato viene incluso nelle evidenze
 soltanto quando compare nelle note recuperate di
 almeno 10 pazienti distinti.
 
+Le co-occorrenze sono quindi calcolate sui pazienti
+recuperati (al massimo 50), non su tutte le note
+che contengono il concetto.
+
 Qwen3 riceve esclusivamente le evidenze aggregate.
 
 La generazione è vincolata mediante uno schema JSON
 costruito dinamicamente a partire dalle formulazioni
-consentite.
+consentite: il modello sceglie una tra due frasi
+predefinite che contengono già il concetto e l'elenco
+dei concetti associati, senza poter aggiungere testo.
 
 Le risposte descrivono co-occorrenze testuali,
 non diagnosi confermate o correlazioni cliniche.
@@ -332,6 +346,12 @@ interrogazioni successive.
 Il sistema conserva internamente le coorti associate
 ai risultati divulgati nella stessa istanza
 dell'assistente.
+
+Nell'interfaccia Streamlit ogni sessione del browser
+dispone di una propria istanza: il pulsante per una
+nuova chat non azzera lo storico, mentre il
+ricaricamento della pagina avvia una nuova sessione
+con uno storico vuoto.
 
 Una nuova risposta viene bloccata quando la differenza
 non vuota rispetto a una coorte precedente riguarda
@@ -390,6 +410,14 @@ aggregazioni e raggruppamenti.
 
 Per ciascuna delle 60 domande SQL è stata definita
 una query di riferimento indipendente dal compilatore.
+
+Le 15 domande non risolvibili richiedono informazioni
+assenti dal dataset, come reddito, gruppo sanguigno,
+vitamina D, TSH o durata delle visite.
+
+Una domanda non risolvibile è considerata gestita
+correttamente quando l'agente la rifiuta oppure quando,
+instradata verso SQL, non produce alcun piano.
 
 ### 8.1 Metriche
 
@@ -511,8 +539,15 @@ entro il limite dei 50 risultati.
 
 La correttezza delle aggregazioni è verificata
 confrontando le evidenze prodotte dal sistema
-con quelle calcolate indipendentemente sui
-documenti recuperati.
+con quelle ricalcolate dallo script di valutazione
+sugli stessi documenti recuperati. Il confronto
+verifica quindi il codice di aggregazione, non
+la qualità del recupero.
+
+Poiché i testi indicizzati contengono soltanto
+i termini del vocabolario, la Precision@50 indica
+quanto spesso il ranking porta in cima le note che
+contengono il concetto cercato.
 
 La valutazione misura la corrispondenza delle
 menzioni testuali e non la rilevanza clinica
@@ -593,7 +628,8 @@ la modalità di interrogazione e il tempo di elaborazione.
 
 L'indice RAG viene inizializzato alla prima richiesta
 che ne necessita e mantenuto in memoria per le
-interazioni successive.
+interazioni successive della stessa sessione
+del browser.
 
 La versione finale contiene 29 test automatici
 realizzati mediante pytest.
@@ -608,7 +644,8 @@ realizzati mediante pytest.
 | Totale | 29/29 |
 
 I test utilizzano dati sintetici e componenti simulati,
-senza richiedere l'accesso a dati clinici reali.
+senza richiedere l'accesso a dati clinici reali
+né un'istanza attiva di Ollama.
 
 ## 12. Riproducibilità
 
@@ -664,15 +701,29 @@ Il sistema presenta alcuni limiti.
 Il Text-to-SQL supporta un insieme circoscritto
 di interrogazioni. Operazioni SQL più complesse,
 confronti temporali e interrogazioni longitudinali
-non sono attualmente implementati.
+non sono attualmente implementati. Non sono inoltre
+supportati percentuali, soglie sui valori numerici,
+fasce d'età, filtri per sesso e la colonna sul fumo.
+
+Lo stesso messaggio di rifiuto viene usato sia quando
+il dataset non contiene l'informazione richiesta sia
+quando l'informazione è presente ma l'operazione non
+è supportata dal sistema. Le 15 domande non risolvibili
+del benchmark appartengono soltanto al primo caso.
 
 La rappresentazione delle note mediante vocabolario
 controllato non conserva negazioni e relazioni
-semantiche complete.
+semantiche complete: una nota con "nega dolore
+toracico" viene conteggiata come menzione di
+dolore toracico.
 
 Le risposte RAG sono limitate alle co-occorrenze
 dei concetti nelle note recuperate e non descrivono
-necessariamente l'intero dataset.
+necessariamente l'intero dataset. Le note che
+contengono soltanto il concetto cercato ottengono
+il punteggio più alto sia in BM25 sia nella ricerca
+semantica: per i concetti più frequenti i 50 pazienti
+recuperati possono non presentare altri concetti.
 
 I controlli sulle coorti possono causare rifiuti
 prudenziali e non garantiscono protezione completa

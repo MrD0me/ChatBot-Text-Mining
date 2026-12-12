@@ -18,6 +18,8 @@ Il sistema integra:
 - controlli di privacy;
 - un'interfaccia Streamlit.
 
+Il codice si trova nella cartella [ChatBot](ChatBot).
+
 ## Risultati sperimentali
 
 | Metrica | Risultato |
@@ -29,10 +31,15 @@ Il sistema integra:
 | Precision@50 RAG | 88,87% |
 | Execution accuracy sul sottoinsieme test | 89,3% |
 
+L'ottimizzazione e il sottoinsieme di test usano le stesse
+60 domande: il sottoinsieme di test cambia i pazienti,
+non le domande. I dettagli sono nella relazione tecnica.
+
 ## Documentazione
 
-- [Installazione e utilizzo](ChatBot_semplice/README.md)
-- [Relazione tecnica](ChatBot_semplice/RELAZIONE.md)
+- [Installazione e utilizzo](ChatBot/README.md)
+- [Relazione tecnica](ChatBot/RELAZIONE.md)
+- [Relazione finale (PDF)](Relazione_ATLAS_WINCARE.pdf)
 
 Il dataset clinico non è incluso nel repository.
 L'elaborazione dei dati avviene localmente.
