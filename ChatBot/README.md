@@ -177,6 +177,7 @@ ChatBot/
 ├── .streamlit/
 │   └── config.toml        # tema e server solo su 127.0.0.1
 ├── app.py                 # interfaccia Streamlit
+├── assets/                # grafica: logo, illustrazione, onde e style.css
 ├── benchmark.py           # 60 domande SQL e 15 non risolvibili
 ├── eval.py                # valutazione Text-to-SQL
 ├── eval_rag.py            # valutazione del retrieval sulle note

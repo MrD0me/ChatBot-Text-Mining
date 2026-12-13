@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 92" role="img" aria-label="ATLAS">
+  <defs>
+    <linearGradient id="atlas-a-blu" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#4f9df5"/>
+      <stop offset="1" stop-color="#1748b8"/>
+    </linearGradient>
+    <linearGradient id="atlas-a-chiaro" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#bcdcff"/>
+      <stop offset="1" stop-color="#76b2f7"/>
+    </linearGradient>
+  </defs>
+  <path d="M33 65 C43 56 57 56 67 65" fill="none" stroke="url(#atlas-a-chiaro)" stroke-width="10" stroke-linecap="round"/>
+  <path d="M16 80 L50 14 L84 80" fill="none" stroke="url(#atlas-a-blu)" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,6 +1,14 @@
+"""Interfaccia locale ATLAS per il dataset WINCARE.
 
-"""Interfaccia locale ATLAS per il dataset WINCARE."""
+Avvio (dalla cartella di questo file):  streamlit run app.py
+"""
 
+import base64
+import html
+import re
+import sqlite3
+from contextlib import closing
+from pathlib import Path
 from time import perf_counter
 
 import streamlit as st
@@ -9,415 +17,332 @@ from rag.dataset import PERCORSO_CSV, PERCORSO_DB
 from rag.wincare import AssistenteWINCARE
 
 
+ASSETS = Path(__file__).parent / "assets"
+NOME_APP = "ATLAS"
+
+
 st.set_page_config(
-    page_title="ATLAS — WINCARE",
+    page_title=f"{NOME_APP} · WINCARE",
     page_icon=":material/public:",
     layout="centered",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="collapsed"
 )
 
 
-st.markdown("""
-<style>
+def svg(nome: str, suffisso: str = "") -> str:
+    """SVG di assets/ su una sola riga (il Markdown non deve vederci righe rientrate o vuote).
 
-.block-container {
-    max-width: 880px;
-    padding-top: 3rem;
+    Il suffisso rende unici gli id interni quando lo stesso disegno compare più volte.
+    """
+    testo = re.sub(r"<!--.*?-->", "", (ASSETS / nome).read_text(encoding="utf-8"), flags=re.S)
+    testo = " ".join(riga.strip() for riga in testo.splitlines() if riga.strip())
+    return (
+        testo.replace('id="atlas-', f'id="atlas{suffisso}-')
+        .replace("url(#atlas-", f"url(#atlas{suffisso}-")
+    )
+
+
+def data_uri(nome: str) -> str:
+    dati = base64.b64encode((ASSETS / nome).read_bytes()).decode()
+    return f'url("data:image/svg+xml;base64,{dati}")'
+
+
+# Croce di vetro in alto a destra dello sfondo.
+CROCE = (
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>"
+    "<path d='M38 8h24a6 6 0 0 1 6 6v18h18a6 6 0 0 1 6 6v24a6 6 0 0 1-6 6H68v18a6 6 0 0 1-6 6H38"
+    "a6 6 0 0 1-6-6V68H14a6 6 0 0 1-6-6V38a6 6 0 0 1 6-6h18V14a6 6 0 0 1 6-6z' "
+    "fill='#ffffff' fill-opacity='.45' stroke='#c4d9f7' stroke-width='2.5'/></svg>"
+)
+CROCE = f'url("data:image/svg+xml;base64,{base64.b64encode(CROCE.encode()).decode()}")'
+
+st.markdown(
+    f"<style>:root{{--atlas-onde:{data_uri('onde.svg')};--atlas-croce:{CROCE};"
+    f"--atlas-logo:{data_uri('logo.svg')}}}"
+    f"{(ASSETS / 'style.css').read_text(encoding='utf-8')}</style>",
+    unsafe_allow_html=True
+)
+
+
+def icona(corpo: str) -> str:
+    return (
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+        f'stroke-linecap="round" stroke-linejoin="round">{corpo}</svg>'
+    )
+
+
+ICONA_DATABASE = icona(
+    '<ellipse cx="12" cy="5" rx="8" ry="3"/>'
+    '<path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>'
+)
+ICONA_GRAFICO = icona('<path d="M3 21h18M6 17v-5M11 17V7M16 17v-8"/>')
+ICONA_NOTE = icona(
+    '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/>'
+    '<path d="M14 3v5h5M9 13h6M9 17h4"/>'
+)
+ICONA_DIVIETO = icona('<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>')
+ICONA_AVVISO = icona('<circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/>')
+
+# Come è stata ottenuta la risposta: etichetta, icona e classe della pillola sotto la risposta.
+PERCORSI = {
+    "sql": ("Dati delle visite · Text-to-SQL", ICONA_GRAFICO, ""),
+    "rag": ("Note cliniche · RAG", ICONA_NOTE, ""),
+    "rifiuto": ("Richiesta non supportata", ICONA_DIVIETO, "rifiuto"),
+    "errore": ("Errore", ICONA_AVVISO, "errore"),
 }
 
-.atlas-brand {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-bottom: 24px;
-}
+# Domande del menu "Prova a chiedere": etichetta, icona e domanda inviata.
+ESEMPI = [
+    ("Quanti pazienti sono ipertesi?", ":material/group:",
+     "Quanti pazienti sono ipertesi?"),
+    ("Quanti pazienti sono stati visitati nel 2020?", ":material/calendar_month:",
+     "Quanti pazienti sono stati visitati nel 2020?"),
+    ("Qual è la pressione sistolica media?", ":material/monitor_heart:",
+     "Qual è la pressione sistolica media?"),
+    ("Quali concetti sono associati alla dispnea?", ":material/description:",
+     "Quali concetti ricorrono nelle note che menzionano la dispnea?"),
+]
 
-.atlas-brand-icon {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 44px;
-    height: 44px;
-    border-radius: 14px;
-    background: linear-gradient(135deg, #639cf5, #245bc4);
-    color: white;
-    box-shadow: 0 4px 12px #245bc425;
-}
+MODELLO = "Qwen3 4B · Ollama"
 
-.atlas-brand-name {
-    font-size: 24px;
-    font-weight: 750;
-    letter-spacing: 3px;
-    color: #142749;
-}
-
-.atlas-brand-subtitle {
-    font-size: 11px;
-    letter-spacing: 2px;
-    color: #64748b;
-}
-
-.atlas-hero {
-    text-align: center;
-    padding: 18px 0 28px;
-}
-
-.atlas-globe {
-    width: 146px;
-    height: 146px;
-    margin: 0 auto 12px;
-    filter: drop-shadow(0 10px 24px #245bc418);
-}
-
-.atlas-eyebrow {
-    font-size: 12px;
-    letter-spacing: 4px;
-    font-weight: 700;
-    color: #3977cf;
-    margin-bottom: 12px;
-}
-
-.atlas-heading {
-    font-size: clamp(30px, 5vw, 46px);
-    font-weight: 750;
-    letter-spacing: -1.8px;
-    line-height: 1.2;
-    color: #142749;
-    margin-bottom: 14px;
-}
-
-.atlas-heading span {
-    color: #3977cf;
-}
-
-.atlas-description {
-    font-size: 16px;
-    line-height: 1.7;
-    color: #64748b;
-    max-width: 540px;
-    margin: auto;
-}
-
-.st-key-suggerimenti button {
-    background: #ffffff;
-    border: 1px solid #dce4ef;
-    border-radius: 16px;
-    min-height: 82px;
-    padding: 16px;
-    text-align: left;
-    justify-content: flex-start;
-    box-shadow: 0 3px 10px #14274906;
-    transition: all 0.18s ease;
-}
-
-.st-key-suggerimenti button:hover {
-    background: #f0f6ff;
-    border-color: #639cf5;
-    box-shadow: 0 5px 16px #245bc412;
-}
-
-.atlas-local {
-    color: #28775c;
-    font-size: 13px;
-    font-weight: 600;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-
-.atlas-dot {
-    width: 8px;
-    height: 8px;
-    background: #36a57b;
-    border-radius: 50%;
-}
-
-.atlas-footer {
-    text-align: center;
-    font-size: 12px;
-    color: #64748b;
-    margin-top: 20px;
-}
-
-</style>
-""", unsafe_allow_html=True)
-
-
-LOGO = """
-<svg width="26" height="26" viewBox="0 0 32 32"
-     fill="none" stroke="currentColor" stroke-width="1.5">
-    <circle cx="16" cy="16" r="13"/>
-    <ellipse cx="16" cy="16" rx="6" ry="13"/>
-    <path d="M3 16H29 M16 3V29"/>
-    <ellipse cx="16" cy="16" rx="13" ry="6"/>
-</svg>
-"""
-
-
-GLOBO = """
-<svg class="atlas-globe" viewBox="0 0 160 160"
-     xmlns="http://www.w3.org/2000/svg">
-
-    <defs>
-        <radialGradient id="globo" cx="30%" cy="25%" r="80%">
-            <stop offset="0%" stop-color="#e2efff"/>
-            <stop offset="50%" stop-color="#8ab7fa"/>
-            <stop offset="100%" stop-color="#3977cf"/>
-        </radialGradient>
-    </defs>
-
-    <circle cx="80" cy="80" r="66" fill="#eaf1fc"/>
-
-    <circle cx="80" cy="80" r="49"
-            fill="url(#globo)"
-            stroke="#639cf5"/>
-
-    <g fill="none" stroke="#ffffff"
-       stroke-width="1" opacity=".8">
-
-        <ellipse cx="80" cy="80" rx="19" ry="49"/>
-        <ellipse cx="80" cy="80" rx="36" ry="49"/>
-        <ellipse cx="80" cy="80" rx="49" ry="19"/>
-        <ellipse cx="80" cy="80" rx="49" ry="36"/>
-        <path d="M31 80H129 M80 31V129"/>
-    </g>
-
-    <ellipse cx="80" cy="80" rx="74" ry="25"
-             transform="rotate(-27 80 80)"
-             fill="none" stroke="#245bc4"
-             stroke-width="2"/>
-
-    <circle cx="140" cy="47" r="5" fill="#3977cf"/>
-
-    <path d="M40 82H59L69 63L83 101L94 76H120"
-          fill="none" stroke="#ffffff"
-          stroke-width="3"
-          stroke-linejoin="round"
-          stroke-linecap="round"/>
-
-</svg>
-"""
-
-LOGO = " ".join(LOGO.split())
-GLOBO = " ".join(GLOBO.split())
 
 if not PERCORSO_CSV.is_file() or not PERCORSO_DB.is_file():
     st.error("Dataset o database locale non disponibile.")
     st.stop()
 
 
-if "assistente" not in st.session_state:
-    st.session_state.assistente = AssistenteWINCARE()
+ss = st.session_state
+ss.setdefault("assistente", None)
+ss.setdefault("messaggi", [])
+ss.setdefault("da_inviare", None)  # domanda scelta dal menu "Prova a chiedere"
 
-if "messaggi" not in st.session_state:
-    st.session_state.messaggi = []
-
-
-PERCORSI = {
-    "sql": "Text-to-SQL",
-    "rag": "RAG",
-    "rifiuto": "Richiesta non supportata",
-    "errore": "Errore"
-}
+if ss.assistente is None:
+    ss.assistente = AssistenteWINCARE()
 
 
-def nuova_chat():
-    st.session_state.messaggi = []
+@st.cache_data(show_spinner=False)
+def statistiche() -> tuple[int, int, str, str]:
+    """Totali del dataset per la scheda nella barra laterale (database aperto in sola lettura)."""
+    uri = f"{PERCORSO_DB.resolve().as_uri()}?mode=ro"
+
+    with closing(sqlite3.connect(uri, uri=True)) as conn:
+        return conn.execute(
+            "SELECT COUNT(DISTINCT id_paziente), COUNT(*), "
+            "MIN(substr(data_visita, 1, 4)), MAX(substr(data_visita, 1, 4)) FROM visite"
+        ).fetchone()
 
 
-def mostra_messaggio(messaggio):
-    utente = messaggio["ruolo"] == "user"
+def numero(n: int) -> str:
+    return f"{n:,}".replace(",", ".")
 
-    avatar = (
-        ":material/person:"
-        if utente
-        else ":material/public:"
+
+# ===================================================================== azioni
+
+
+def pulisci_chat():
+    ss.messaggi = []
+
+
+def scegli_esempio(domanda: str):
+    ss.da_inviare = domanda
+
+
+# ===================================================================== rendering
+
+
+def mostra_risposta(m: dict) -> None:
+    etichetta, simbolo, classe = PERCORSI[m["percorso"]]
+
+    # Rifiuti, errori e risultati nascosti per privacy hanno un aspetto più discreto.
+    if m["percorso"] in ("rifiuto", "errore") or m["testo"].startswith("Non "):
+        st.markdown(f'<div class="non-risposta">{html.escape(m["testo"])}</div>', unsafe_allow_html=True)
+    else:
+        st.markdown(m["testo"])
+
+    secondi = f'{m["secondi"]:.1f}'.replace(".", ",")
+    st.markdown(
+        f'<div class="piede-risposta"><span class="percorso {classe}">{simbolo}{etichetta}</span>'
+        f'<span class="meta">{MODELLO} · {secondi} s</span></div>',
+        unsafe_allow_html=True
     )
 
-    with st.chat_message(messaggio["ruolo"], avatar=avatar):
-        if utente:
-            st.text(messaggio["testo"])
-        else:
-            st.markdown(messaggio["testo"])
 
-            st.caption(
-                f'{PERCORSI[messaggio["percorso"]]} · '
-                f'{messaggio["secondi"]:.2f} s'
+def mostra_messaggio(m: dict) -> None:
+    if m["ruolo"] == "user":
+        with st.chat_message("user", avatar=":material/person:"):
+            st.text(m["testo"])
+    else:
+        with st.chat_message("assistant", avatar=":material/public:"):
+            mostra_risposta(m)
+
+
+# ===================================================================== finestra dei dettagli
+
+
+@st.dialog("Informazioni su ATLAS", width="medium")
+def finestra_informazioni() -> None:
+    pazienti, visite, primo_anno, ultimo_anno = statistiche()
+
+    st.markdown(
+        f'<div class="dataset"><div class="tessera">{ICONA_DATABASE}</div><div>'
+        '<div class="titolo">Dataset WINCARE</div>'
+        '<div class="descrizione">Visite e note cliniche anonimizzate, in sola lettura</div></div></div>'
+        '<div class="numeri">'
+        f'<div><b>{numero(pazienti)}</b><span>pazienti</span></div>'
+        f'<div><b>{numero(visite)}</b><span>visite</span></div>'
+        f'<div><b>{primo_anno}–{ultimo_anno}</b><span>periodo</span></div>'
+        '</div>',
+        unsafe_allow_html=True
+    )
+    st.markdown(
+        '<div class="sezione">Come risponde ATLAS</div><div class="percorsi">'
+        f'<div><span class="icona">{ICONA_GRAFICO}</span><div><div class="t">Dati delle visite</div>'
+        '<div class="d">La domanda diventa un piano di interrogazione, tradotto in SQL ed eseguito sul '
+        'database: conteggi di pazienti e visite, medie, per anno o per sesso.</div></div></div>'
+        f'<div><span class="icona">{ICONA_NOTE}</span><div><div class="t">Note cliniche</div>'
+        '<div class="d">Ricerca ibrida nelle note (BM25 e BGE-M3, fusi con RRF) e concetti che '
+        'ricorrono insieme a quello richiesto.</div></div></div>'
+        f'<div><span class="icona">{ICONA_DIVIETO}</span><div><div class="t">Richieste non supportate</div>'
+        '<div class="d">Se i dati non permettono di rispondere, ATLAS lo dice invece di inventare.</div>'
+        '</div></div></div>',
+        unsafe_allow_html=True
+    )
+    st.markdown(
+        '<div class="sezione">Privacy</div><div class="righe">'
+        '<span class="k">Database</span><span class="v">SQLite in sola lettura</span>'
+        '<span class="k">Risultati</span><span class="v">Solo aggregati</span>'
+        '<span class="k">Soglia minima</span><span class="v">10 pazienti distinti</span>'
+        '<span class="k">Esecuzione</span><span class="v">Locale, senza servizi esterni</span>'
+        '</div>'
+        '<div class="piede">Pulire la chat non azzera i controlli di privacy della sessione.</div>',
+        unsafe_allow_html=True
+    )
+    st.markdown(
+        '<div class="piede">Text Mining · UniNa DIETI — A.A. 2026/2027</div>',
+        unsafe_allow_html=True
+    )
+
+
+# ===================================================================== casella e comandi
+
+
+def casella_domanda() -> str | None:
+    """Casella di domanda con il fumetto a sinistra, che apre il menu degli esempi."""
+    with st.container(key="casella"):
+        domanda = st.chat_input(f"Chiedi qualcosa ad {NOME_APP}…", key="domanda")
+
+        with st.popover("", icon=":material/chat_bubble:", key="esempi", help="Prova a chiedere"):
+            st.markdown('<div class="sezione primo">Prova a chiedere</div>', unsafe_allow_html=True)
+
+            for i, (etichetta, simbolo, testo) in enumerate(ESEMPI):
+                st.button(
+                    etichetta, icon=simbolo, key=f"esempio_{i}",
+                    on_click=scegli_esempio, args=(testo,), width="stretch"
+                )
+
+    return domanda
+
+
+def comandi_chat() -> None:
+    """"Pulisci chat" e il modello in uso, centrati sotto la casella di domanda."""
+    with st.container(horizontal=True, key="comandi", gap="small", vertical_alignment="center"):
+        st.button(
+            "Pulisci chat", icon=":material/delete_sweep:", key="pulisci",
+            on_click=pulisci_chat, disabled=not ss.messaggi
+        )
+
+        with st.popover(MODELLO, icon=":material/auto_awesome:"):
+            st.markdown(
+                '<div class="sezione primo">Modello locale</div>'
+                '<div class="modello-nome">Qwen3 4B Instruct</div>'
+                '<div class="modello-id">qwen3:4b-instruct</div>'
+                '<div class="righe">'
+                '<span class="k">Servizio</span><span class="v">Ollama, su questo computer</span>'
+                '<span class="k">Temperatura</span><span class="v">0</span>'
+                '<span class="k">Seed</span><span class="v">42</span>'
+                '<span class="k">Contesto</span><span class="v">4096 token</span>'
+                '</div>'
+                '<div class="stato-locale"><span class="punto"></span>'
+                'Nessuna domanda lascia il computer</div>',
+                unsafe_allow_html=True
             )
 
 
-with st.sidebar:
-    st.markdown(f"""
-<div class="atlas-brand">
-    <div class="atlas-brand-icon">{LOGO}</div>
-    <div>
-        <div class="atlas-brand-name">ATLAS</div>
-        <div class="atlas-brand-subtitle">WINCARE</div>
-    </div>
-</div>
-""", unsafe_allow_html=True)
+# ===================================================================== pulsante "?" in alto a destra
 
-    st.button(
-        "Nuova chat",
-        icon=":material/add:",
-        width="stretch",
-        on_click=nuova_chat
-    )
-
-    st.divider()
-
-    st.caption("CONFIGURAZIONE")
-
-    st.markdown(":material/memory: **Modello generativo**")
-    st.caption("Qwen3 4B · Ollama")
-
-    st.markdown(":material/database: **Database**")
-    st.caption("SQLite · Sola lettura")
-
-    st.markdown(":material/search: **Retrieval ibrido**")
-    st.caption("BM25 + BGE-M3 + RRF")
-
-    st.markdown(":material/shield: **Privacy**")
-    st.caption("Soglia minima di 10 pazienti distinti")
-
-    st.divider()
-
-    st.markdown("""
-<div class="atlas-local">
-    <span class="atlas-dot"></span>
-    Esecuzione locale
-</div>
-""", unsafe_allow_html=True)
-
-    st.caption(
-        "Una nuova chat non azzera i controlli di privacy."
-    )
-
-    st.divider()
-
-    st.caption("Text Mining · UniNa")
-    st.caption("DIETI — A.A. 2026/2027")
+with st.container(key="aiuto"):
+    if st.button("", icon=":material/question_mark:", key="apri_informazioni", help="Informazioni su ATLAS"):
+        finestra_informazioni()
 
 
-domanda_suggerita = None
+# ===================================================================== area principale
+
 intro = None
 
-
-if not st.session_state.messaggi:
+if not ss.messaggi:
+    # Pagina iniziale: la casella sta dentro un contenitore, quindi Streamlit la mostra
+    # sotto il titolo invece che fissata in fondo alla pagina.
     intro = st.empty()
 
     with intro.container():
-        st.markdown(f"""
-<div class="atlas-hero">
-    {GLOBO}
-    <div class="atlas-eyebrow">ATLAS — WINCARE</div>
-    <div class="atlas-heading">
-        Interroga i tuoi <span>dati.</span>
-    </div>
-    <div class="atlas-description">
-        Esplora il dataset WINCARE attraverso
-        il linguaggio naturale.
-    </div>
-</div>
-""", unsafe_allow_html=True)
-
-        with st.container(key="suggerimenti"):
-            col1, col2 = st.columns(2)
-
-            with col1:
-                st.caption("PAZIENTI")
-
-                if st.button(
-                    "Quanti pazienti sono ipertesi?",
-                    icon=":material/group:",
-                    width="stretch",
-                    key="suggerimento_1"
-                ):
-                    domanda_suggerita = (
-                        "Quanti pazienti sono ipertesi?"
-                    )
-
-                st.caption("ANALISI TEMPORALE")
-
-                if st.button(
-                    "Quanti pazienti sono stati visitati nel 2020?",
-                    icon=":material/calendar_month:",
-                    width="stretch",
-                    key="suggerimento_2"
-                ):
-                    domanda_suggerita = (
-                        "Quanti pazienti sono stati visitati nel 2020?"
-                    )
-
-            with col2:
-                st.caption("STATISTICHE")
-
-                if st.button(
-                    "Qual è la pressione sistolica media?",
-                    icon=":material/bar_chart:",
-                    width="stretch",
-                    key="suggerimento_3"
-                ):
-                    domanda_suggerita = (
-                        "Qual è la pressione sistolica media?"
-                    )
-
-                st.caption("NOTE CLINICHE")
-
-                if st.button(
-                    "Quali concetti sono associati alla dispnea?",
-                    icon=":material/description:",
-                    width="stretch",
-                    key="suggerimento_4"
-                ):
-                    domanda_suggerita = (
-                        "Quali concetti ricorrono nelle note "
-                        "che menzionano la dispnea?"
-                    )
-
-        st.markdown("""
-<div class="atlas-footer">
-    Text-to-SQL · RAG · Risultati aggregati
-</div>
-""", unsafe_allow_html=True)
-
+        st.markdown(
+            f'<div class="atlas-hero"><div class="atlas-arte">{svg("hero.svg")}'
+            f'<div class="atlas-marchio">{svg("logo.svg", "-hero")}'
+            f'<div class="atlas-parola">{NOME_APP}</div><div class="atlas-linea"></div></div></div>'
+            '<h1>Il tuo <span class="sfumato">assistente medico</span> intelligente.</h1>'
+            '<p class="sottotitolo">Interroga le visite del dataset WINCARE e cerca nelle note cliniche, '
+            'con risposte aggregate, anonime e verificabili.</p></div>',
+            unsafe_allow_html=True
+        )
+        domanda = casella_domanda()
+        comandi_chat()
 else:
-    for messaggio in st.session_state.messaggi:
+    with st.bottom:  # casella e comandi restano fissati in fondo alla pagina
+        domanda = casella_domanda()
+        comandi_chat()
+
+    st.markdown(
+        f'<div class="barra"><span class="titolo">{svg("logo.svg", "-barra")}{NOME_APP}</span>'
+        '<span class="chip"><span class="punto"></span>Locale</span>'
+        '<span class="chip">Sola lettura</span>'
+        '<span class="chip">Soglia 10 pazienti</span></div>',
+        unsafe_allow_html=True
+    )
+
+    for messaggio in ss.messaggi:
         mostra_messaggio(messaggio)
 
 
-domanda = st.chat_input("Chiedi ad ATLAS...")
-
-domanda = (domanda_suggerita or domanda or "").strip()
-
+domanda = (domanda or ss.da_inviare or "").strip()
+ss.da_inviare = None
 
 if domanda:
     if intro is not None:
-        intro.empty()
+        intro.empty()  # la prima domanda prende il posto della pagina iniziale
 
-    messaggio = {
-        "ruolo": "user",
-        "testo": domanda
-    }
-
-    st.session_state.messaggi.append(messaggio)
+    messaggio = {"ruolo": "user", "testo": domanda}
+    ss.messaggi.append(messaggio)
     mostra_messaggio(messaggio)
 
-    with st.spinner("ATLAS sta elaborando la domanda..."):
-        inizio = perf_counter()
+    with st.chat_message("assistant", avatar=":material/public:"):
+        etichetta = "ATLAS sta elaborando la domanda…"
 
-        risposta = st.session_state.assistente.rispondi(domanda)
+        if ss.assistente.indice is None:
+            etichetta += (
+                " Se riguarda le note cliniche, la prima volta va preparato l'indice:"
+                " può servire un paio di minuti."
+            )
 
-        secondi = perf_counter() - inizio
+        with st.status(etichetta, expanded=False):
+            inizio = perf_counter()
+            risposta = ss.assistente.rispondi(domanda)
+            secondi = perf_counter() - inizio
 
-    messaggio = {
+    ss.messaggi.append({
         "ruolo": "assistant",
         "testo": risposta.testo,
         "percorso": risposta.percorso,
         "secondi": secondi
-    }
-
-    st.session_state.messaggi.append(messaggio)
-    mostra_messaggio(messaggio)
+    })
 
     st.rerun()

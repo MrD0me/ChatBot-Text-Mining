@@ -1,0 +1,281 @@
+/* Interfaccia di ATLAS. Colori di base in .streamlit/config.toml; app.py aggiunge prima di questo
+   file le variabili --atlas-onde, --atlas-croce e --atlas-logo (disegni della cartella assets). */
+
+:root {
+  --blu: #1f68e0;
+  --blu-scuro: #1b4fae;
+  --blu-tenue: #e3eefd;
+  --blu-bordo: #c3dafa;
+  --inchiostro: #0f1f3d;
+  --grigio: #5a6680;
+  --bordo: #dbe4f0;
+  --verde: #2f9a68;
+  --vetro: rgba(255, 255, 255, .8);
+  --ombra: 0 14px 34px -16px rgba(31, 79, 154, .32), 0 2px 6px rgba(31, 79, 154, .05);
+  --gradiente-blu: linear-gradient(135deg, #4c9bf6 0%, #1752c9 100%);
+  --font-titoli: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --atlas-menu: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M4 6.5h16M4 12h16M4 17.5h16'/%3E%3C/svg%3E");
+}
+
+html, body, [data-testid="stApp"] { font-family: "Segoe UI", system-ui, -apple-system, sans-serif; }
+
+/* ------------------------------------------------------------ sfondo */
+[data-testid="stApp"] {
+  background:
+    var(--atlas-onde) bottom center / 100% clamp(140px, 22vw, 330px) no-repeat,
+    var(--atlas-croce) top 4.4rem right 2.6rem / clamp(70px, 9vw, 120px) no-repeat,
+    radial-gradient(60rem 32rem at 10% -10%, #d6e6fd 0%, transparent 62%),
+    radial-gradient(50rem 30rem at 95% 5%, #dfeafc 0%, transparent 58%),
+    linear-gradient(180deg, #f3f7fe 0%, #e8f0fc 100%);
+}
+[data-testid="stHeader"],
+[data-testid="stBottom"],
+[data-testid="stBottom"] > div,
+[data-testid="stBottomBlockContainer"] { background: transparent !important; }
+
+[data-testid="stMainBlockContainer"] {
+  max-width: 880px;
+  padding-top: 1.6rem;
+  padding-bottom: 9rem;
+}
+
+/* ------------------------------------------------------------ pagina iniziale */
+.atlas-hero { text-align: center; }
+.atlas-arte { position: relative; max-width: 700px; margin: 0 auto; }
+.atlas-illustrazione { display: block; width: 100%; height: auto; overflow: visible; }
+.atlas-arte .atlas-marchio {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; align-items: center;
+}
+.atlas-marchio svg { width: clamp(62px, 11vw, 92px); height: auto; filter: drop-shadow(0 8px 14px rgba(27, 79, 174, .25)); }
+.atlas-parola {
+  font-family: var(--font-titoli);
+  font-weight: 700; font-size: clamp(1.5rem, 4.2vw, 2.4rem); letter-spacing: .34em;
+  margin: .35rem 0 0 .34em; color: var(--inchiostro); line-height: 1;
+}
+.atlas-linea {
+  width: 36%; height: 3px; border-radius: 3px; margin-top: .85rem;
+  background: linear-gradient(90deg, #1656cf, #58a2f5);
+}
+.atlas-hero h1 {
+  font-family: var(--font-titoli);
+  font-size: clamp(1.9rem, 5.6vw, 3.1rem); font-weight: 600; line-height: 1.1;
+  letter-spacing: -.025em; color: var(--inchiostro);
+  margin: .5rem 0 .55rem; padding: 0;
+}
+.atlas-hero h1 .sfumato {
+  font-weight: 700;
+  background: linear-gradient(90deg, #1764e3 0%, #3f95f3 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.atlas-hero .sottotitolo {
+  color: var(--grigio); font-size: clamp(.98rem, 2.2vw, 1.12rem); line-height: 1.5;
+  max-width: 36rem; margin: 0 auto 1.5rem;
+}
+
+/* Le tessere intorno al marchio galleggiano piano. */
+.atlas-scheda { animation: atlas-galleggia 6s ease-in-out infinite; }
+.atlas-scheda-2 { animation-delay: -2s; }
+.atlas-scheda-3 { animation-delay: -4s; }
+@keyframes atlas-galleggia { 50% { transform: translateY(-6px); } }
+@media (prefers-reduced-motion: reduce) { .atlas-scheda { animation: none; } }
+
+/* ------------------------------------------------------------ casella di domanda */
+[data-testid="stChatInput"] {
+  background: #fff !important;
+  border: 1px solid rgba(255, 255, 255, .95) !important;
+  border-radius: 999px !important;
+  box-shadow: 0 22px 44px -20px rgba(31, 79, 154, .38), 0 3px 10px rgba(31, 79, 154, .06);
+  padding: .35rem !important;
+  position: relative;
+}
+[data-testid="stChatInput"] > div {
+  background: transparent !important; border: none !important; box-shadow: none !important;
+  padding: .35rem .2rem .35rem 3.1rem !important; align-items: center;
+}
+[data-testid="stChatInput"]:focus-within { border-color: var(--blu-bordo) !important; }
+[data-testid="stChatInput"] textarea { font-size: 1.02rem; color: var(--inchiostro); }
+[data-testid="stChatInput"] textarea::placeholder { color: #6f7a92; }
+[data-testid="stChatInputSubmitButton"] {
+  width: 2.75rem !important; height: 2.75rem !important; border-radius: 50% !important;
+  background: var(--gradiente-blu) !important; color: #fff !important;
+  box-shadow: 0 8px 18px -8px rgba(29, 86, 192, .7);
+}
+[data-testid="stChatInputSubmitButton"]:disabled { background: #a9c8f2 !important; box-shadow: none; opacity: 1; }
+[data-testid="stChatInputSubmitButton"] svg { color: #fff !important; fill: #fff !important; }
+
+/* Fumetto a sinistra della casella: apre il menu "Prova a chiedere". */
+.st-key-casella { position: relative; }
+.st-key-casella .st-key-esempi {
+  position: absolute; left: .75rem; top: 50%; transform: translateY(-50%); z-index: 2; width: auto !important;
+}
+.st-key-esempi button {
+  width: 2.4rem; height: 2.4rem; min-height: 0; padding: 0 !important; border-radius: 50% !important;
+  background: var(--blu-tenue) !important; border: 1px solid var(--blu-bordo) !important; color: var(--blu) !important;
+  transition: transform .15s ease, background .15s ease;
+}
+.st-key-esempi button:not(:disabled):hover { background: #d3e3fc !important; transform: scale(1.06); }
+.st-key-esempi button [data-testid="stIconMaterial"] { font-size: 1.3rem; color: var(--blu); margin: 0; }
+.st-key-esempi button > div { justify-content: center; gap: 0; margin: 0 !important; }
+.st-key-esempi button > div > div[aria-hidden="true"] { display: none; }  /* freccia del menu */
+[data-testid="stPopoverBody"]:has(.st-key-esempio_0) { min-width: 20rem; padding: .7rem .6rem .5rem; }
+[data-testid="stPopoverBody"]:has(.st-key-esempio_0) [data-testid="stVerticalBlock"] { gap: .2rem; }
+[class*="st-key-esempio_"] button {
+  justify-content: flex-start; border-radius: .8rem !important; padding: .55rem .75rem !important;
+  background: transparent !important; border: 1px solid transparent !important; color: var(--inchiostro) !important;
+}
+[class*="st-key-esempio_"] button > div { justify-content: flex-start; width: 100%; }
+[class*="st-key-esempio_"] button p { font-size: .9rem; font-weight: 600; text-align: left; }
+[class*="st-key-esempio_"] button [data-testid="stIconMaterial"] { color: var(--blu); font-size: 1.15rem; }
+[class*="st-key-esempio_"] button:hover { background: var(--blu-tenue) !important; border-color: var(--blu-bordo) !important; }
+
+/* ------------------------------------------------------------ comandi sotto la casella */
+.st-key-comandi { margin-top: .7rem; justify-content: center !important; }
+.st-key-comandi button {
+  min-height: 2.1rem; padding: .25rem .9rem; border-radius: 999px !important;
+  background: rgba(255, 255, 255, .8); backdrop-filter: blur(8px);
+  border: 1px solid var(--bordo); color: var(--inchiostro);
+  box-shadow: 0 6px 16px -12px rgba(31, 79, 154, .45);
+}
+.st-key-comandi button p { font-size: .86rem; font-weight: 600; }
+.st-key-comandi button:not(:disabled):hover { border-color: var(--blu-bordo); color: var(--blu-scuro); }
+.st-key-comandi [data-testid="stIconMaterial"] { color: var(--blu); }
+.st-key-pulisci button [data-testid="stIconMaterial"] { color: #7b879d; }
+.st-key-pulisci button:disabled { opacity: .6; background: rgba(255, 255, 255, .55); }
+[data-testid="stPopoverBody"] { border-radius: 1rem; }
+[data-testid="stPopoverBody"]:has(.modello-nome) { min-width: 19rem; }
+
+.modello-nome { font-weight: 700; color: var(--inchiostro); font-size: .98rem; }
+.modello-id { font-size: .78rem; color: var(--grigio); font-family: Consolas, monospace; }
+.righe { display: grid; grid-template-columns: auto 1fr; gap: .35rem .9rem; margin-top: .7rem; font-size: .84rem; }
+.righe .k { color: var(--grigio); }
+.righe .v { color: var(--inchiostro); font-weight: 600; text-align: right; }
+.stato-locale { display: flex; align-items: center; gap: .4rem; font-size: .8rem; color: var(--verde); margin-top: .8rem; }
+.punto { display: inline-block; width: .45rem; height: .45rem; border-radius: 50%; background: var(--verde); flex: none; }
+
+/* ------------------------------------------------------------ barra in alto nella chat */
+.barra {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .45rem;
+  padding: .55rem .7rem .55rem .9rem; margin-bottom: .8rem;
+  background: var(--vetro); backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, .9); border-radius: 999px; box-shadow: var(--ombra);
+}
+.barra .titolo {
+  display: inline-flex; align-items: center; gap: .5rem; margin-right: auto;
+  font-family: var(--font-titoli); font-weight: 700; letter-spacing: .22em; font-size: .98rem; color: var(--inchiostro);
+}
+.barra .titolo svg { width: 1.6rem; height: auto; }
+.chip {
+  display: inline-flex; align-items: center; gap: .35rem;
+  font-size: .78rem; color: var(--grigio); background: #fff;
+  border: 1px solid var(--bordo); border-radius: 999px; padding: .2rem .7rem; white-space: nowrap;
+}
+
+/* ------------------------------------------------------------ chat */
+/* Le domande a destra in una bolla blu, le risposte di ATLAS a sinistra in una bolla di vetro
+   con il marchio fuori dalla bolla. */
+[data-testid="stChatMessage"] {
+  background: transparent !important; border: none !important; box-shadow: none !important;
+  padding: 0 !important; gap: .6rem; align-items: flex-start; margin-bottom: .2rem;
+}
+[data-testid="stChatMessageContent"] {
+  min-width: 0; padding: .8rem 1.05rem .7rem;
+  background: var(--vetro); backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, .95); box-shadow: var(--ombra);
+  border-radius: .45rem 1.3rem 1.3rem 1.3rem;
+  margin-right: 2.6rem;
+}
+[data-testid="stChatMessageContent"] > div > [data-testid="stVerticalBlock"] { gap: .55rem; }
+[data-testid="stChatMessageContent"] [data-testid="stMarkdownContainer"] { margin-bottom: 0 !important; }
+[data-testid="stChatMessageContent"] [data-testid="stMarkdownContainer"] p:last-child { margin-bottom: 0; }
+[data-testid="stChatMessageContent"] strong { color: var(--blu-scuro); }
+/* Avatar di ATLAS: il marchio su un disco bianco al posto dell'icona. */
+[data-testid="stChatMessageAvatarCustom"] {
+  width: 2.2rem; height: 2.2rem; border-radius: 50%; margin-top: .1rem;
+  background: #fff var(--atlas-logo) center / 62% no-repeat; border: 1px solid var(--blu-bordo);
+  box-shadow: 0 8px 16px -10px rgba(20, 80, 200, .6);
+}
+[data-testid="stChatMessageAvatarCustom"] > * { visibility: hidden; }
+/* Domanda dell'utente: bolla blu allineata a destra, larga quanto il testo, senza avatar. */
+[data-testid="stChatMessage"]:has([aria-label="Chat message from user"]) { justify-content: flex-end; }
+[data-testid="stChatMessage"]:has([aria-label="Chat message from user"]) [data-testid="stChatMessageAvatarCustom"] { display: none; }
+[data-testid="stChatMessageContent"][aria-label="Chat message from user"] {
+  flex: 0 1 auto; width: auto; max-width: 78%; margin: 0 0 0 auto;
+  padding: .65rem 1.05rem; background: var(--gradiente-blu); border: none;
+  border-radius: 1.3rem 1.3rem .45rem 1.3rem;
+  box-shadow: 0 12px 26px -16px rgba(20, 80, 200, .75);
+}
+[data-testid="stChatMessageContent"][aria-label="Chat message from user"] p { color: #fff; margin: 0; }
+
+.non-risposta { color: var(--grigio); font-style: italic; }
+/* Piede della risposta: come è stata ottenuta a sinistra, modello e tempo a destra. */
+.piede-risposta {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem;
+  margin-top: .65rem; padding-top: .55rem; border-top: 1px solid rgba(31, 79, 154, .08);
+}
+.percorso {
+  display: inline-flex; align-items: center; gap: .35rem;
+  font-size: .76rem; font-weight: 600; border-radius: 999px; padding: .15rem .65rem;
+  color: var(--blu-scuro); background: var(--blu-tenue); border: 1px solid var(--blu-bordo);
+}
+.percorso svg { width: .9rem; height: .9rem; }
+.percorso.rifiuto { color: #6b7488; background: #f1f4f8; border-color: var(--bordo); }
+.percorso.errore { color: #b4432f; background: #fdeeea; border-color: #f6cdc3; }
+.meta { margin-left: auto; font-size: .74rem; color: #8a94a8; white-space: nowrap; }
+
+/* ------------------------------------------------------------ pulsante "?" in alto a destra */
+/* Non c'è barra laterale: le informazioni sul sistema si aprono da qui. */
+[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], [data-testid="stExpandSidebarButton"] { display: none !important; }
+.st-key-aiuto { position: fixed; top: .9rem; right: 1.2rem; z-index: 999991; width: auto !important; }
+.st-key-aiuto button {
+  width: 2.6rem; height: 2.6rem; min-height: 0; padding: 0 !important; border-radius: 50% !important;
+  background: rgba(255, 255, 255, .88) !important; backdrop-filter: blur(8px);
+  border: 1px solid var(--bordo) !important; color: var(--blu) !important; box-shadow: var(--ombra);
+  transition: transform .15s ease, border-color .15s ease;
+}
+.st-key-aiuto button:hover { transform: translateY(-1px); border-color: var(--blu-bordo) !important; }
+.st-key-aiuto button > div { margin: 0 !important; justify-content: center; }
+.st-key-aiuto [data-testid="stIconMaterial"] { font-size: 1.3rem; font-weight: 700; color: var(--blu); }
+/* Il menu di Streamlit (tre puntini) resta a sinistra del "?" invece che sotto. */
+[data-testid="stToolbar"] { right: 4.2rem; }
+
+/* ------------------------------------------------------------ finestra delle informazioni */
+.sezione {
+  font-size: .7rem; font-weight: 700; letter-spacing: .09em; text-transform: uppercase;
+  color: var(--grigio); margin: 1.3rem 0 .5rem;
+}
+.sezione.primo { margin-top: 0; }
+.dataset { display: flex; align-items: center; gap: .8rem; }
+.tessera {
+  flex: none; display: grid; place-items: center; width: 2.9rem; height: 2.9rem; border-radius: .9rem;
+  background: var(--gradiente-blu); color: #fff;
+  box-shadow: 0 10px 20px -10px rgba(20, 80, 200, .7), inset 0 1px 0 rgba(255, 255, 255, .45);
+}
+.tessera svg { width: 1.5rem; height: 1.5rem; }
+.dataset .titolo { font-weight: 700; font-size: 1rem; color: var(--inchiostro); }
+.dataset .descrizione { font-size: .8rem; color: var(--grigio); margin-top: .1rem; }
+.numeri { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin-top: .9rem; text-align: center; }
+.numeri div { background: #fff; border: 1px solid var(--bordo); border-radius: .8rem; padding: .5rem .3rem; }
+.numeri b { display: block; font-size: 1.05rem; color: var(--blu-scuro); }
+.numeri span { font-size: .72rem; color: var(--grigio); }
+[data-testid="stDialog"] [role="dialog"] {
+  border-radius: 1.4rem; border: 1px solid rgba(255, 255, 255, .95);
+  background: linear-gradient(180deg, #ffffff 0%, #f3f7fd 100%);
+  box-shadow: 0 30px 70px -30px rgba(15, 31, 61, .45);
+}
+[data-testid="stDialog"] h2 { font-family: var(--font-titoli); font-weight: 700; }
+[data-testid="stDialog"] .sezione:first-child { margin-top: .2rem; }
+.percorsi { display: grid; gap: .5rem; }
+.percorsi > div { display: flex; gap: .65rem; align-items: flex-start; }
+.percorsi .icona {
+  flex: none; display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: .6rem;
+  background: var(--blu-tenue); color: var(--blu);
+}
+.percorsi .icona svg { width: 1.05rem; height: 1.05rem; }
+.percorsi .t { font-weight: 700; font-size: .88rem; color: var(--inchiostro); }
+.percorsi .d { font-size: .8rem; color: var(--grigio); line-height: 1.45; }
+.piede { font-size: .72rem; color: var(--grigio); line-height: 1.5; margin-top: 1.2rem; }
+/* Su schermi stretti la croce dello sfondo finirebbe sopra l'illustrazione. */
+@media (max-width: 1000px) { [data-testid="stApp"] { background-size: 100% clamp(140px, 22vw, 330px), 0 0, auto, auto, auto; } }
+/* Nella chat la croce dello sfondo resta nascosta: starebbe dietro ai messaggi. */
+[data-testid="stApp"]:not(:has(.atlas-hero)) { background-size: 100% clamp(140px, 22vw, 330px), 0 0, auto, auto, auto; }
