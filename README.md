@@ -25,11 +25,11 @@ Il codice si trova nella cartella [ChatBot](ChatBot).
 | Metrica | Risultato |
 |---|---:|
 | Execution accuracy iniziale | 76,7% |
-| Execution accuracy dopo l'ottimizzazione | 91,7% |
-| Routing accuracy SQL finale | 100% |
+| Execution accuracy finale | 98,3% |
+| Routing accuracy SQL finale | 98,3% |
 | Rifiuti corretti | 15/15 |
 | Precision@50 RAG | 88,87% |
-| Execution accuracy sul sottoinsieme test | 89,3% |
+| Execution accuracy sul sottoinsieme test | 96,4% |
 
 L'ottimizzazione e il sottoinsieme di test usano le stesse
 60 domande: il sottoinsieme di test cambia i pazienti,

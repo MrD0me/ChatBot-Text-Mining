@@ -14,7 +14,6 @@ from valutazione.eval import equivalenti, riepilogo, stampa_record
 from atlas.agent import instrada
 from atlas.dataset import CARTELLA_DATA, carica_csv, prepara_visite
 from atlas.llm import OllamaLLM
-from atlas.sql.privacy import ControlloPrivacy
 from valutazione.split import SEED, dividi_per_paziente
 from atlas.sql.query import apri_database, esegui_piano
 from atlas.sql.text_to_sql import genera_piano
@@ -44,8 +43,7 @@ def valuta(domanda, livello, atteso, percorso, llm):
 
             risultato = None if piano is None else esegui_piano(
                 piano,
-                percorso,
-                controllo=ControlloPrivacy()
+                percorso
             )
 
             righe = (

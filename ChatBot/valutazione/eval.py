@@ -11,7 +11,6 @@ from valutazione.benchmark import DOMANDE_SQL, NON_RISOLVIBILI
 from atlas.agent import instrada
 from atlas.dataset import CARTELLA_DATA
 from atlas.llm import OllamaLLM
-from atlas.sql.privacy import ControlloPrivacy
 from atlas.sql.query import apri_database, esegui_piano
 from atlas.sql.text_to_sql import genera_piano
 
@@ -81,10 +80,7 @@ def valuta_domanda(domanda, livello, llm, atteso=None):
                 record["esito"] = "Piano assente"
 
             else:
-                risultato = esegui_piano(
-                    piano,
-                    controllo=ControlloPrivacy()
-                )
+                risultato = esegui_piano(piano)
 
                 if risultato is None or risultato == []:
                     record["esito"] = (

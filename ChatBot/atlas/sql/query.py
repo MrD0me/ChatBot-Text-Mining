@@ -172,55 +172,13 @@ def compila_query(piano):
     return query, parametri + [SOGLIA_PRIVACY]
 
 
-def _coorti(conn, piano, righe):
-    _, gruppo, where, parametri = _parti_query(piano)
-
-    if gruppo:
-        coorti = {
-            riga[0]: set()
-            for riga in righe
-        }
-
-        query = (
-            f"SELECT rowid, id_paziente, {gruppo} "
-            f"FROM visite{where}"
-        )
-
-        for visita, paziente, valore in conn.execute(
-            query, parametri
-        ):
-            if valore in coorti:
-                coorti[valore].add((visita, paziente))
-
-        return list(coorti.values())
-
-    query = (
-        f"SELECT rowid, id_paziente FROM visite{where}"
-    )
-
-    return [set(conn.execute(query, parametri))]
-
-
-def esegui_piano(
-    piano,
-    percorso=PERCORSO_DB,
-    *,
-    controllo=None
-):
+def esegui_piano(piano, percorso=PERCORSO_DB):
     query, parametri = compila_query(piano)
 
     with closing(apri_database(percorso)) as conn:
-        conn.execute("BEGIN")
-
         righe = conn.execute(
             query, parametri
         ).fetchall()
-
-        if righe and controllo is not None:
-            coorti = _coorti(conn, piano, righe)
-
-            if not controllo.verifica_e_registra(coorti):
-                return None
 
     if piano.raggruppa_per is not None:
         return righe

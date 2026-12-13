@@ -87,6 +87,15 @@ def test_privacy_raggruppamento(database):
     assert esegui_piano(piano, database) == [("M", 10)]
 
 
+def test_media_ignora_valori_mancanti(database):
+    piano = PianoSQL(
+        operazione="media",
+        colonna="pas_mmhg"
+    )
+
+    assert esegui_piano(piano, database) == 130.0
+
+
 def test_media_con_valori_mancanti(database):
     piano = PianoSQL(
         operazione="media",

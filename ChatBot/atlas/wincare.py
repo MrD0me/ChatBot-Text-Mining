@@ -9,8 +9,7 @@ from typing import Literal
 from .agent import instrada
 from .llm import OllamaLLM, ErroreLLM, RispostaNonValida
 from .rag.note_chat import rispondi_note
-from .sql.privacy import ControlloPrivacy
-from .sql.query import PianoSQL, esegui_piano, SOGLIA_PRIVACY
+from .sql.query import PianoSQL, esegui_piano
 from .sql.text_to_sql import genera_piano
 
 
@@ -201,7 +200,6 @@ class AssistenteWINCARE:
     def __init__(self, llm=None):
         self.llm = llm if llm is not None else OllamaLLM()
         self.indice = None
-        self.privacy = ControlloPrivacy(SOGLIA_PRIVACY)
 
     def rispondi(self, domanda: str) -> RispostaWINCARE:
         try:
@@ -216,10 +214,7 @@ class AssistenteWINCARE:
                         NON_DISPONIBILE
                     )
 
-                risultato = esegui_piano(
-                    piano,
-                    controllo=self.privacy
-                )
+                risultato = esegui_piano(piano)
 
                 return RispostaWINCARE(
                     "sql",

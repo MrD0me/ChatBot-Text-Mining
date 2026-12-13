@@ -67,7 +67,7 @@ di almeno 10 pazienti distinti.
 | Messaggio | Significato |
 |---|---|
 | Non sono disponibili informazioni sufficienti per rispondere. | Domanda rifiutata dall'agente o non traducibile in un piano SQL supportato. |
-| Non posso fornire un risultato per questa richiesta. | Risultato nascosto dalla soglia di 10 pazienti o dal controllo delle coorti. |
+| Non posso fornire un risultato per questa richiesta. | Risultato nascosto dalla soglia di 10 pazienti distinti. |
 | Non sono disponibili evidenze sufficienti. | Concetto RAG presente nelle note di meno di 10 pazienti tra quelli recuperati. |
 | Impossibile elaborare la richiesta. | Errore tecnico (Ollama non raggiungibile, risposta del modello non valida, database mancante). |
 
@@ -191,8 +191,7 @@ ChatBot/
 │   ├── dataset.py         # caricamento CSV e creazione SQLite
 │   ├── sql/               # percorso SQL
 │   │   ├── text_to_sql.py # traduzione domanda → piano SQL
-│   │   ├── query.py       # piano SQL, compilatore, sola lettura
-│   │   └── privacy.py     # controllo delle coorti
+│   │   └── query.py       # piano SQL, compilatore, sola lettura
 │   └── rag/               # percorso RAG sulle note
 │       ├── config.py      # parametri del retrieval
 │       ├── note.py        # vocabolario controllato delle note
@@ -208,9 +207,7 @@ ChatBot/
 └── tests/
     ├── test_note_rag.py
     ├── test_ollama.py
-    ├── test_privacy.py
-    ├── test_sql.py
-    └── test_sql_privacy.py
+    └── test_sql.py
 ```
 
 ## Privacy
@@ -221,8 +218,6 @@ Il sistema implementa:
 - operazioni SQL limitate e parametrizzate;
 - restituzione di risultati aggregati;
 - soglia minima di 10 pazienti distinti;
-- controllo delle differenze tra coorti SQL,
-  valido all'interno della stessa sessione del browser;
 - vocabolario clinico controllato per le note;
 - elaborazione locale tramite Ollama.
 
@@ -312,9 +307,9 @@ Le co-occorrenze RAG sono calcolate sui 50 pazienti
 recuperati, non su tutte le note che contengono
 il concetto.
 
-I controlli sulle coorti sono conservativi e non
-garantiscono una protezione completa contro inferenze
-ottenute combinando più interrogazioni o sessioni.
+La soglia minima vale per ogni singola risposta: non
+impedisce di ricavare gruppi più piccoli confrontando
+più interrogazioni tra loro.
 
 La valutazione dopo l'ottimizzazione utilizza lo stesso
 benchmark della valutazione iniziale. La separazione

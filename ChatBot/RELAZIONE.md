@@ -337,37 +337,14 @@ i pazienti associati a valori non mancanti.
 La protezione è implementata nel codice e non viene
 affidata unicamente alle istruzioni del modello.
 
-### 7.2 Controllo delle coorti
+La soglia si applica a ogni singola risposta.
+Una versione precedente del sistema includeva anche
+un controllo delle differenze tra risposte successive
+(controllo delle coorti); poiché non è richiesto dalla
+traccia ed è stato giudicato eccessivamente restrittivo,
+è stato rimosso nella versione finale.
 
-È stato introdotto un controllo aggiuntivo per limitare
-la ricostruzione indiretta di piccoli gruppi attraverso
-interrogazioni successive.
-
-Il sistema conserva internamente le coorti associate
-ai risultati divulgati nella stessa istanza
-dell'assistente.
-
-Nell'interfaccia Streamlit ogni sessione del browser
-dispone di una propria istanza: il pulsante per una
-nuova chat non azzera lo storico, mentre il
-ricaricamento della pagina avvia una nuova sessione
-con uno storico vuoto.
-
-Una nuova risposta viene bloccata quando la differenza
-non vuota rispetto a una coorte precedente riguarda
-meno di 10 pazienti distinti.
-
-Il controllo considera sia gli insiemi di pazienti
-sia le differenze tra gli insiemi di visite.
-
-Questa protezione può bloccare anche risultati SQL
-formalmente corretti.
-
-Non costituisce una garanzia completa contro attacchi
-di inferenza o ricostruzioni basate su combinazioni
-di più interrogazioni.
-
-### 7.3 Protezione delle informazioni testuali
+### 7.2 Protezione delle informazioni testuali
 
 Il RAG utilizza esclusivamente termini appartenenti
 al vocabolario clinico controllato.
@@ -378,7 +355,7 @@ dei pazienti.
 Le evidenze vengono aggregate prima di essere
 trasmesse al modello generativo.
 
-### 7.4 Esecuzione locale
+### 7.3 Esecuzione locale
 
 L'interfaccia Streamlit è configurata per essere
 accessibile soltanto attraverso l'indirizzo locale
@@ -432,16 +409,13 @@ il risultato coincide con quello della query
 di riferimento, utilizzando una tolleranza
 numerica per i valori in virgola mobile.
 
-Gli errori di instradamento e i risultati bloccati
-dai guardrail vengono conteggiati come insuccessi
+Gli errori di instradamento e i risultati nascosti
+dalla soglia minima vengono conteggiati come insuccessi
 nella valutazione end-to-end delle domande SQL.
 
 Sono inoltre misurati il tasso di instradamento
 corretto, il tasso di rifiuto delle domande non
 risolvibili e i tempi di elaborazione.
-
-Ogni domanda viene valutata con uno storico
-delle coorti inizialmente vuoto.
 
 ### 8.2 Valutazione iniziale
 
@@ -476,38 +450,53 @@ I guardrail di privacy sono rimasti invariati.
 
 ### 8.4 Valutazione successiva all'ottimizzazione
 
+Dopo gli interventi descritti, con il controllo delle
+coorti ancora attivo, l'execution accuracy era pari
+a 55/60 (91,7%): due insuccessi riguardavano la
+pressione diastolica e tre corrispondevano a risultati
+tradotti correttamente ma bloccati dal controllo
+delle coorti.
+
+### 8.5 Valutazione della versione finale
+
+La versione finale, senza il controllo delle coorti,
+è stata valutata nuovamente sull'intero benchmark.
+
 | Livello | Risposte corrette | Accuracy |
 |---|---:|---:|
-| Facile | 19/20 | 95,0% |
+| Facile | 20/20 | 100,0% |
 | Medio | 20/20 | 100,0% |
-| Difficile | 16/20 | 80,0% |
-| Totale | 55/60 | 91,7% |
+| Difficile | 19/20 | 95,0% |
+| Totale | 59/60 | 98,3% |
 
-| Metrica | Iniziale | Ottimizzata |
-|---|---:|---:|
-| Execution accuracy | 76,7% | 91,7% |
-| Routing SQL | 91,7% | 100,0% |
-| Rifiuti corretti | 15/15 | 15/15 |
-| Tempo medio SQL | 5,51 s | 7,36 s |
-| Tempo medio rifiuto | 1,94 s | 1,88 s |
-| Errori tecnici | 0 | 0 |
+| Metrica | Iniziale | Ottimizzata | Finale |
+|---|---:|---:|---:|
+| Execution accuracy | 76,7% | 91,7% | 98,3% |
+| Routing SQL | 91,7% | 100,0% | 98,3% |
+| Rifiuti corretti | 15/15 | 15/15 | 15/15 |
+| Tempo medio SQL | 5,51 s | 7,36 s | 2,40 s |
+| Tempo medio rifiuto | 1,94 s | 1,88 s | 1,15 s |
+| Errori tecnici | 0 | 0 | 0 |
 
-L'execution accuracy aumenta di 15 punti percentuali.
+Le tre interrogazioni prima bloccate ricevono ora
+una risposta corretta. In questa esecuzione risultano
+corrette anche le due domande sulla pressione
+diastolica, mentre l'unico insuccesso riguarda una
+domanda con raggruppamento per sesso e filtro
+temporale, instradata erroneamente verso il rifiuto.
+Nonostante temperatura 0 e seed fissato, le risposte
+del modello possono quindi variare leggermente tra
+esecuzioni diverse.
 
-Dei cinque insuccessi residui, due riguardano
-interrogazioni sulla pressione diastolica e tre
-corrispondono a risultati non divulgabili.
+La riduzione dei tempi dipende in parte dall'assenza
+delle interrogazioni aggiuntive richieste dal controllo
+delle coorti e in parte dallo stato di caricamento
+del modello e dalle risorse disponibili.
 
-Nei test diagnostici precedenti, le tre interrogazioni
-non divulgabili erano state tradotte correttamente,
-ma bloccate dal controllo delle coorti.
-
-L'aumento dell'accuratezza è accompagnato da un
-incremento del tempo medio di elaborazione.
-
-La seconda valutazione è stata effettuata sullo
-stesso benchmark utilizzato per l'analisi degli errori
-e non costituisce pertanto una verifica indipendente.
+Le valutazioni successive alla prima sono state
+effettuate sullo stesso benchmark utilizzato per
+l'analisi degli errori e non costituiscono pertanto
+una verifica indipendente.
 
 ## 9. Valutazione RAG
 
@@ -588,15 +577,17 @@ in termini di mancata divulgazione.
 | Livello | Risposte corrette | Accuracy |
 |---|---:|---:|
 | Facile | 19/20 | 95,0% |
-| Medio | 17/19 | 89,5% |
-| Difficile | 14/17 | 82,4% |
-| Totale | 50/56 | 89,3% |
+| Medio | 19/19 | 100,0% |
+| Difficile | 16/17 | 94,1% |
+| Totale | 54/56 | 96,4% |
 
 Tutti e quattro i casi privi di risultati divulgabili
 non hanno prodotto informazioni.
 
 Il tempo medio di elaborazione delle 56 domande
-valutabili è pari a 7,47 secondi.
+valutabili è pari a 2,52 secondi. Con il controllo
+delle coorti attivo, l'execution accuracy sullo
+stesso sottoinsieme era pari a 50/56 (89,3%).
 
 ### 10.2 RAG sul sottoinsieme di test
 
@@ -631,17 +622,15 @@ che ne necessita e mantenuto in memoria per le
 interazioni successive della stessa sessione
 del browser.
 
-La versione finale contiene 29 test automatici
+La versione finale contiene 22 test automatici
 realizzati mediante pytest.
 
 | Componente | Test superati |
 |---|---:|
 | Comunicazione e validazione Ollama | 6/6 |
 | Preparazione e aggregazione RAG | 7/7 |
-| Interrogazioni SQL | 8/8 |
-| Controllo delle coorti | 5/5 |
-| Integrazione privacy SQL | 3/3 |
-| Totale | 29/29 |
+| Interrogazioni SQL | 9/9 |
+| Totale | 22/22 |
 
 I test utilizzano dati sintetici e componenti simulati,
 senza richiedere l'accesso a dati clinici reali
@@ -725,11 +714,10 @@ il punteggio più alto sia in BM25 sia nella ricerca
 semantica: per i concetti più frequenti i 50 pazienti
 recuperati possono non presentare altri concetti.
 
-I controlli sulle coorti possono causare rifiuti
-prudenziali e non garantiscono protezione completa
-contro inferenze ottenute combinando più interrogazioni,
-sessioni differenti o informazioni provenienti
-dalle due pipeline.
+La soglia minima di 10 pazienti si applica a ogni
+singola risposta e non impedisce di ricavare gruppi
+più piccoli confrontando più interrogazioni tra loro
+o informazioni provenienti dalle due pipeline.
 
 ## 14. Conclusioni
 
@@ -742,7 +730,7 @@ dall'esecuzione delle interrogazioni e applica
 controlli deterministici alla divulgazione dei risultati.
 
 La valutazione finale sul dataset completo raggiunge
-un'execution accuracy del 91,7%, con il riconoscimento
+un'execution accuracy del 98,3%, con il riconoscimento
 corretto delle 15 domande non risolvibili.
 
 La valutazione RAG raggiunge una Precision@50 media

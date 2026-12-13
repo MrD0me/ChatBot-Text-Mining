@@ -82,6 +82,10 @@ ICONA_NOTE = icona(
 )
 ICONA_DIVIETO = icona('<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>')
 ICONA_AVVISO = icona('<circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/>')
+ICONA_MODELLO = icona(
+    '<path d="M10 3l1.6 4.4L16 9l-4.4 1.6L10 15l-1.6-4.4L4 9l4.4-1.6z"/>'
+    '<path d="M18 14l.8 2.2L21 17l-2.2.8L18 20l-.8-2.2L15 17l2.2-.8z"/>'
+)
 
 # Come è stata ottenuta la risposta: etichetta, icona e classe della pillola sotto la risposta.
 PERCORSI = {
@@ -162,7 +166,7 @@ def mostra_risposta(m: dict) -> None:
     secondi = f'{m["secondi"]:.1f}'.replace(".", ",")
     st.markdown(
         f'<div class="piede-risposta"><span class="percorso {classe}">{simbolo}{etichetta}</span>'
-        f'<span class="meta">{MODELLO} · {secondi} s</span></div>',
+        f'<span class="meta">{secondi} s</span></div>',
         unsafe_allow_html=True
     )
 
@@ -213,8 +217,7 @@ def finestra_informazioni() -> None:
         '<span class="k">Risultati</span><span class="v">Solo aggregati</span>'
         '<span class="k">Soglia minima</span><span class="v">10 pazienti distinti</span>'
         '<span class="k">Esecuzione</span><span class="v">Locale, senza servizi esterni</span>'
-        '</div>'
-        '<div class="piede">Pulire la chat non azzera i controlli di privacy della sessione.</div>',
+        '</div>',
         unsafe_allow_html=True
     )
     st.markdown(
@@ -251,21 +254,11 @@ def comandi_chat() -> None:
             on_click=pulisci_chat, disabled=not ss.messaggi
         )
 
-        with st.popover(MODELLO, icon=":material/auto_awesome:"):
-            st.markdown(
-                '<div class="sezione primo">Modello locale</div>'
-                '<div class="modello-nome">Qwen3 4B Instruct</div>'
-                '<div class="modello-id">qwen3:4b-instruct</div>'
-                '<div class="righe">'
-                '<span class="k">Servizio</span><span class="v">Ollama, su questo computer</span>'
-                '<span class="k">Temperatura</span><span class="v">0</span>'
-                '<span class="k">Seed</span><span class="v">42</span>'
-                '<span class="k">Contesto</span><span class="v">4096 token</span>'
-                '</div>'
-                '<div class="stato-locale"><span class="punto"></span>'
-                'Nessuna domanda lascia il computer</div>',
-                unsafe_allow_html=True
-            )
+        # Solo un'indicazione del modello in uso: non si apre nessun menu.
+        st.markdown(
+            f'<div class="pillola-modello">{ICONA_MODELLO}{MODELLO}</div>',
+            unsafe_allow_html=True, width="content"
+        )
 
 
 # ===================================================================== pulsante "?" in alto a destra
@@ -301,11 +294,11 @@ else:
         domanda = casella_domanda()
         comandi_chat()
 
+    pazienti, visite, _, _ = statistiche()
     st.markdown(
         f'<div class="barra"><span class="titolo">{svg("logo.svg", "-barra")}{NOME_APP}</span>'
-        '<span class="chip"><span class="punto"></span>Locale</span>'
-        '<span class="chip">Sola lettura</span>'
-        '<span class="chip">Soglia 10 pazienti</span></div>',
+        f'<span class="contesto">Dataset WINCARE · {numero(pazienti)} pazienti · '
+        f'{numero(visite)} visite</span></div>',
         unsafe_allow_html=True
     )
 
