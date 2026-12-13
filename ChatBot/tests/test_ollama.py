@@ -5,7 +5,7 @@ from unittest.mock import patch
 import pytest
 from pydantic import BaseModel, ConfigDict
 
-from rag.llm import OllamaLLM, ErroreLLM, RispostaNonValida
+from atlas.llm import OllamaLLM, ErroreLLM, RispostaNonValida
 
 
 class RispostaTest(BaseModel):
@@ -15,7 +15,7 @@ class RispostaTest(BaseModel):
 
 @pytest.fixture
 def connessione():
-    with patch("rag.llm.HTTPConnection") as mock_conn:
+    with patch("atlas.llm.HTTPConnection") as mock_conn:
         yield mock_conn
 
 

@@ -3,9 +3,9 @@ from unittest.mock import Mock
 
 import pandas as pd
 
-from rag.note import prepara_note
-from rag.note import testo_controllato as estrai_testo
-from rag.note_search import recupera_evidenze
+from atlas.rag.note import prepara_note
+from atlas.rag.note import testo_controllato as estrai_testo
+from atlas.rag.note_search import recupera_evidenze
 
 
 def crea_indice(righe):

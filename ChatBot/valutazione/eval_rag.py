@@ -7,12 +7,12 @@ import re
 from statistics import mean
 from time import perf_counter
 
-from rag.dataset import carica_csv
-from rag.note import VOCABOLARIO
-from rag.note_index import IndiceNote
-from rag.note_search import recupera_evidenze
-from rag.split import SEED, dividi_per_paziente
-from rag.sql import SOGLIA_PRIVACY
+from atlas.dataset import carica_csv
+from atlas.rag.note import VOCABOLARIO
+from atlas.rag.note_index import IndiceNote
+from atlas.rag.note_search import recupera_evidenze
+from valutazione.split import SEED, dividi_per_paziente
+from atlas.sql.query import SOGLIA_PRIVACY
 
 
 def contiene(note, concetto):

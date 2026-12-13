@@ -4,7 +4,7 @@
 from collections import Counter
 
 from .note import VOCABOLARIO, PATTERN_CLINICO
-from .sql import SOGLIA_PRIVACY
+from ..sql.query import SOGLIA_PRIVACY
 
 
 def estrai_termini(testo):

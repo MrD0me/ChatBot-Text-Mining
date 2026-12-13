@@ -13,8 +13,8 @@ from time import perf_counter
 
 import streamlit as st
 
-from rag.dataset import PERCORSO_CSV, PERCORSO_DB
-from rag.wincare import AssistenteWINCARE
+from atlas.dataset import PERCORSO_CSV, PERCORSO_DB
+from atlas.wincare import AssistenteWINCARE
 
 
 ASSETS = Path(__file__).parent / "assets"

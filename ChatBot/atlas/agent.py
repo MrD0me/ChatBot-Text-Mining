@@ -6,8 +6,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from .llm import OllamaLLM
-from .note import VOCABOLARIO
-from .sql import COLONNE_BINARIE, COLONNE_MEDIE
+from .rag.note import VOCABOLARIO
+from .sql.query import COLONNE_BINARIE, COLONNE_MEDIE
 
 
 class Instradamento(BaseModel):

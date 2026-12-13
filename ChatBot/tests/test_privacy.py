@@ -1,5 +1,5 @@
 
-from rag.privacy import ControlloPrivacy
+from atlas.sql.privacy import ControlloPrivacy
 
 
 def coorte(n):

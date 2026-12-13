@@ -3,7 +3,7 @@
 
 import random
 
-from .dataset import carica_csv
+from atlas.dataset import carica_csv
 
 
 SEED = 42

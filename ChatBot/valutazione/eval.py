@@ -7,13 +7,13 @@ from math import isclose
 from statistics import mean
 from time import perf_counter
 
-from benchmark import DOMANDE_SQL, NON_RISOLVIBILI
-from rag.agent import instrada
-from rag.dataset import CARTELLA_DATA
-from rag.llm import OllamaLLM
-from rag.privacy import ControlloPrivacy
-from rag.sql import apri_database, esegui_piano
-from rag.text_to_sql import genera_piano
+from valutazione.benchmark import DOMANDE_SQL, NON_RISOLVIBILI
+from atlas.agent import instrada
+from atlas.dataset import CARTELLA_DATA
+from atlas.llm import OllamaLLM
+from atlas.sql.privacy import ControlloPrivacy
+from atlas.sql.query import apri_database, esegui_piano
+from atlas.sql.text_to_sql import genera_piano
 
 
 def equivalenti(atteso, ottenuto):

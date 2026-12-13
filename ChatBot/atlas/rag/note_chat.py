@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import ConfigDict, create_model
 
-from .llm import OllamaLLM
+from ..llm import OllamaLLM
 from .note_search import recupera_evidenze
 
 

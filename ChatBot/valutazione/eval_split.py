@@ -9,15 +9,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
-from benchmark import DOMANDE_SQL
-from eval import equivalenti, riepilogo, stampa_record
-from rag.agent import instrada
-from rag.dataset import CARTELLA_DATA, carica_csv, prepara_visite
-from rag.llm import OllamaLLM
-from rag.privacy import ControlloPrivacy
-from rag.split import SEED, dividi_per_paziente
-from rag.sql import apri_database, esegui_piano
-from rag.text_to_sql import genera_piano
+from valutazione.benchmark import DOMANDE_SQL
+from valutazione.eval import equivalenti, riepilogo, stampa_record
+from atlas.agent import instrada
+from atlas.dataset import CARTELLA_DATA, carica_csv, prepara_visite
+from atlas.llm import OllamaLLM
+from atlas.sql.privacy import ControlloPrivacy
+from valutazione.split import SEED, dividi_per_paziente
+from atlas.sql.query import apri_database, esegui_piano
+from atlas.sql.text_to_sql import genera_piano
 
 
 def valuta(domanda, livello, atteso, percorso, llm):

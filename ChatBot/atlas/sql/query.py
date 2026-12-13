@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .dataset import PERCORSO_DB
+from ..dataset import PERCORSO_DB
 
 
 SOGLIA_PRIVACY = 10

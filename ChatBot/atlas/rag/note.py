@@ -3,7 +3,7 @@
 
 import re
 
-from .dataset import carica_csv
+from ..dataset import carica_csv
 
 
 PATTERN_DATE = re.compile(

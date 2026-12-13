@@ -4,8 +4,8 @@ from contextlib import closing
 
 import pytest
 
-from rag.privacy import ControlloPrivacy
-from rag.sql import PianoSQL, esegui_piano
+from atlas.sql.privacy import ControlloPrivacy
+from atlas.sql.query import PianoSQL, esegui_piano
 
 
 @pytest.fixture

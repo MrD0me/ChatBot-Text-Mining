@@ -91,7 +91,7 @@ NON_RISOLVIBILI = [
 ]
 
 
-# Applica la soglia anche alle query di riferimento; non usa rag.sql.
+# Applica la soglia anche alle query di riferimento; non usa atlas.sql.query.
 def sql_riferimento(sql):
     sql += " HAVING COUNT(DISTINCT id_paziente) >= 10"
     if " GROUP BY " in sql:
@@ -112,7 +112,7 @@ DOMANDE_SQL = [
 
 if __name__ == "__main__":
     from contextlib import closing
-    from rag.sql import apri_database
+    from atlas.sql.query import apri_database
 
     assert len(DOMANDE_SQL) == 60
     assert len(NON_RISOLVIBILI) == 15

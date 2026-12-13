@@ -134,7 +134,7 @@ data/wincare_visite_anonym.csv
 Generare il database SQLite:
 
 ```powershell
-.\.venv\Scripts\python.exe -c "from rag.dataset import crea_database; print(crea_database())"
+.\.venv\Scripts\python.exe -c "from atlas.dataset import crea_database; print(crea_database())"
 ```
 
 Il dataset e il database devono rimanere locali
@@ -178,30 +178,33 @@ ChatBot/
 │   └── config.toml        # tema e server solo su 127.0.0.1
 ├── app.py                 # interfaccia Streamlit
 ├── assets/                # grafica: logo, illustrazione, onde e style.css
-├── benchmark.py           # 60 domande SQL e 15 non risolvibili
-├── eval.py                # valutazione Text-to-SQL
-├── eval_rag.py            # valutazione del retrieval sulle note
-├── eval_split.py          # valutazione sul sottoinsieme di test
 ├── pyproject.toml         # configurazione di pytest
 ├── requirements.txt
 ├── requirements-lock.txt
 ├── README.md
 ├── RELAZIONE.md           # relazione tecnica
 ├── data/                  # dataset e database locali, non versionati
-├── rag/
+├── atlas/                 # codice del chatbot
+│   ├── wincare.py         # assistente e formattazione risposte
 │   ├── agent.py           # instradamento sql / rag / rifiuto
-│   ├── config.py          # parametri del retrieval
-│   ├── dataset.py         # caricamento CSV e creazione SQLite
 │   ├── llm.py             # client Ollama con output JSON
-│   ├── note.py            # vocabolario controllato delle note
-│   ├── note_chat.py       # risposta RAG vincolata
-│   ├── note_index.py      # indice BM25 + BGE-M3 con RRF
-│   ├── note_search.py     # aggregazione delle evidenze
-│   ├── privacy.py         # controllo delle coorti
-│   ├── split.py           # separazione per paziente
-│   ├── sql.py             # piano SQL, compilatore, sola lettura
-│   ├── text_to_sql.py     # traduzione domanda → piano SQL
-│   └── wincare.py         # assistente e formattazione risposte
+│   ├── dataset.py         # caricamento CSV e creazione SQLite
+│   ├── sql/               # percorso SQL
+│   │   ├── text_to_sql.py # traduzione domanda → piano SQL
+│   │   ├── query.py       # piano SQL, compilatore, sola lettura
+│   │   └── privacy.py     # controllo delle coorti
+│   └── rag/               # percorso RAG sulle note
+│       ├── config.py      # parametri del retrieval
+│       ├── note.py        # vocabolario controllato delle note
+│       ├── note_index.py  # indice BM25 + BGE-M3 con RRF
+│       ├── note_search.py # aggregazione delle evidenze
+│       └── note_chat.py   # risposta RAG vincolata
+├── valutazione/           # non usata dall'app
+│   ├── benchmark.py       # 60 domande SQL e 15 non risolvibili
+│   ├── eval.py            # valutazione Text-to-SQL
+│   ├── eval_rag.py        # valutazione del retrieval sulle note
+│   ├── eval_split.py      # valutazione sul sottoinsieme di test
+│   └── split.py           # separazione per paziente
 └── tests/
     ├── test_note_rag.py
     ├── test_ollama.py
@@ -231,23 +234,26 @@ non vengono trasmessi al modello generativo.
 Il benchmark SQL contiene 60 domande distribuite
 su tre livelli di difficoltà e 15 domande non risolvibili.
 
+Gli script si trovano nella cartella valutazione e si
+lanciano dalla cartella ChatBot come moduli (-m):
+
 ```powershell
-.\.venv\Scripts\python.exe benchmark.py
-.\.venv\Scripts\python.exe eval.py
+.\.venv\Scripts\python.exe -m valutazione.benchmark
+.\.venv\Scripts\python.exe -m valutazione.eval
 ```
 
 Valutazione RAG:
 
 ```powershell
-.\.venv\Scripts\python.exe eval_rag.py
+.\.venv\Scripts\python.exe -m valutazione.eval_rag
 ```
 
 Separazione e valutazione per paziente:
 
 ```powershell
-.\.venv\Scripts\python.exe -m rag.split
-.\.venv\Scripts\python.exe eval_split.py
-.\.venv\Scripts\python.exe eval_rag.py --split
+.\.venv\Scripts\python.exe -m valutazione.split
+.\.venv\Scripts\python.exe -m valutazione.eval_split
+.\.venv\Scripts\python.exe -m valutazione.eval_rag --split
 ```
 
 Gli script salvano i risultati in data/risultati_benchmark.json

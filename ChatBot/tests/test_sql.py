@@ -5,7 +5,7 @@ from contextlib import closing
 import pytest
 from pydantic import ValidationError
 
-from rag.sql import (
+from atlas.sql.query import (
     PianoSQL,
     apri_database,
     compila_query,

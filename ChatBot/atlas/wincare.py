@@ -8,10 +8,10 @@ from typing import Literal
 
 from .agent import instrada
 from .llm import OllamaLLM, ErroreLLM, RispostaNonValida
-from .note_chat import rispondi_note
-from .privacy import ControlloPrivacy
-from .sql import PianoSQL, esegui_piano, SOGLIA_PRIVACY
-from .text_to_sql import genera_piano
+from .rag.note_chat import rispondi_note
+from .sql.privacy import ControlloPrivacy
+from .sql.query import PianoSQL, esegui_piano, SOGLIA_PRIVACY
+from .sql.text_to_sql import genera_piano
 
 
 NON_DISPONIBILE = (
@@ -228,7 +228,7 @@ class AssistenteWINCARE:
 
             if scelta.percorso == "rag":
                 if self.indice is None:
-                    from .note_index import IndiceNote
+                    from .rag.note_index import IndiceNote
 
                     self.indice = IndiceNote()
 

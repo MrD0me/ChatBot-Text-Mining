@@ -6,8 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .llm import OllamaLLM
-from .sql import (
+from ..llm import OllamaLLM
+from .query import (
     PianoSQL,
     COLONNE_BINARIE,
     COLONNE_MEDIE
