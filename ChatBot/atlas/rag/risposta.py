@@ -57,8 +57,10 @@ Prepari la ricerca nelle note cliniche del dataset WINCARE.
 Ogni nota è scritta dal medico durante una visita per ipertensione.
 
 Restituisci:
-- ricerca: cosa cercare nel testo delle note, in italiano clinico,
-  con i termini della domanda (sintomi, esami, terapie, decisioni).
+- ricerca: cosa cercare nel testo delle note (sintomi, esami,
+  terapie, decisioni). I medici scrivono in linguaggio clinico:
+  traduci le espressioni comuni nel termine medico e aggiungi
+  dopo, tra parentesi, le parole originali della domanda.
   Non includere le condizioni sul gruppo di pazienti.
 - filtri: condizioni sulle colonne codificate che la domanda
   impone al gruppo di pazienti (1 = presente, 0 = assente).
@@ -75,6 +77,13 @@ Esempi:
 
 "Quali esami vengono richiesti ai pazienti con dolore toracico?"
 → ricerca "dolore toracico esami richiesti", filtri []
+
+"Cosa scrivono i medici sui giramenti di testa?"
+→ ricerca "vertigini (giramenti di testa)", filtri []
+
+"Come viene annotata la stanchezza nelle donne con la pressione alta?"
+→ ricerca "astenia (stanchezza)",
+  filtri [{"colonna": "ipertensione", "valore": 1}], sesso "F"
 """
 
 

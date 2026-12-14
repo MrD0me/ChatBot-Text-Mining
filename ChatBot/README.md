@@ -91,15 +91,18 @@ Il processo è il seguente:
 
 ## Requisiti
 
-- Python 3.12
+- Python 3.13
 - Ollama
 - Dataset WINCARE fornito per il progetto
 - Modello Qwen3 4B Instruct
 - Modello BAAI/bge-m3
 - ChromaDB (database vettoriale locale)
 
-Gli esperimenti sono stati eseguiti su Windows 11,
-utilizzando la CPU per il modello di embedding.
+Gli esperimenti sono stati eseguiti su Windows 11.
+La costruzione del database vettoriale usa la GPU
+NVIDIA se disponibile (nei nostri esperimenti una
+RTX 4060 Laptop), altrimenti la CPU; le ricerche
+dell'app calcolano l'embedding della domanda su CPU.
 
 ## Installazione
 
@@ -124,6 +127,15 @@ python -m venv .venv
 
 Il file requirements-lock.txt contiene le versioni
 complete delle dipendenze dell'ambiente sperimentale.
+
+Facoltativo, con GPU NVIDIA: pip installa di default
+PyTorch per sola CPU. Per costruire l'indice sulla GPU
+(pochi minuti invece di circa un'ora) installare la
+versione con CUDA:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install "torch==2.15.0+cu132" --index-url https://download.pytorch.org/whl/cu132
+```
 
 Scaricare il modello generativo tramite Ollama:
 
@@ -289,8 +301,18 @@ Gli script salvano i risultati in data/risultati_benchmark.json,
 data/risultati_split.json e data/risultati_rag.json.
 
 La valutazione RAG confronta ricerca semantica, lessicale e
-ibrida su 15 ricerche di prova, con Precision@8, Precision@20
-e MRR; una nota è pertinente se contiene il termine cercato.
+ibrida (0,8/0,2 e 0,5/0,5) su 15 ricerche di prova, con
+Precision@8, Precision@20, Precision normalizzata e MRR; una
+nota è pertinente se contiene il termine cercato. Le ricerche
+senza note pertinenti sono escluse dalle medie. Un secondo
+gruppo di 6 parafrasi ("mal di testa", "gonfiore alle gambe")
+misura il contributo della ricerca semantica; con --con-piano
+le parafrasi vengono valutate anche dopo la riscrittura del
+piano di ricerca di Qwen3 (richiede Ollama).
+
+Risultati principali (ibrida 0,5/0,5): Execution accuracy SQL
+60/60, rifiuti 15/15; Precision@8 RAG 96,88% sull'archivio
+completo e 94,79% sul sottoinsieme di test.
 
 Test automatici (dati sintetici, non richiedono
 il dataset né Ollama):
@@ -303,9 +325,10 @@ il dataset né Ollama):
 
 Ambiente sperimentale:
 
-- Python: 3.12.10
-- SQLite: 3.49.1
-- Ollama: 0.40.19
+- Python: 3.13.7
+- SQLite: 3.50.4
+- Ollama: 0.40.22
+- PyTorch: 2.15.0 (CUDA 13.2 per l'indice)
 - Modello: qwen3:4b-instruct
 - ID modello Ollama: 0edcdef34593
 - Embedding: BAAI/bge-m3
@@ -314,8 +337,8 @@ Ambiente sperimentale:
 - Temperatura: 0
 - Split per paziente: 80/20
 - RRF k: 60
-- Peso semantico: 0,8
-- Peso lessicale: 0,2
+- Peso semantico: 0,5
+- Peso lessicale: 0,5
 - Candidati per retriever: 100
 - Note passate al modello: 8, una per paziente
 - Contesto Qwen3 per la risposta RAG: 8192 token

@@ -76,32 +76,33 @@ tutte le visite e tutti i pazienti del dataset originale.
 Le note vengono elaborate separatamente rispetto
 ai dati strutturati.
 
+Ogni visita con una nota non vuota diventa un documento
+del database vettoriale (14.145 note). Non è necessaria
+una suddivisione in frammenti (chunking), considerata la
+ridotta lunghezza dei testi: in media 288 caratteri.
+
+Il documento è composto da:
+
+- testo: la nota clinica mascherata;
+- metadati: le colonne codificate della stessa visita
+  (sesso, età, anno e mese, pressione, esami, diagnosi,
+  classi di farmaci, cambio di terapia), utilizzate
+  per filtrare la ricerca e come contesto per il modello;
+- identificativi di paziente e visita, usati solo
+  internamente.
+
 L'analisi preliminare ha individuato 437 note contenenti
 possibili date precise mediante espressioni regolari.
+Il mascheramento riduce quindi le date al mese, la stessa
+precisione del resto del dataset, e rimuove indirizzi
+email e codici numerici di almeno sette cifre. Le colonne
+su residenza, provenienza, anno di nascita e giorni
+trascorsi dalla prima visita non vengono indicizzate.
 
-Per ridurre il rischio di utilizzare informazioni
-identificative è stato introdotto un vocabolario
-controllato composto da 23 concetti clinici.
-
-Dalle note vengono estratti esclusivamente i termini
-appartenenti a tale vocabolario.
-
-| Caratteristica | Valore |
-|---|---:|
-| Note originali | 14.145 |
-| Note indicizzabili | 13.921 |
-| Note escluse | 224 |
-| Copertura | 98,42% |
-| Pazienti rappresentati | 4.063 |
-| Testi distinti dopo la preparazione | 2.676 |
-
-La rappresentazione ottenuta non conserva il testo
-originale, ma soltanto le menzioni dei concetti
-autorizzati.
-
-Questa scelta riduce il rischio di divulgazione,
-introducendo tuttavia una perdita di contesto
-semantico, in particolare riguardo alle negazioni.
+Le note non vengono interpretate con regole né ridotte
+a un vocabolario: negazioni, sigle e riferimenti a
+familiari vengono interpretati dal modello generativo
+al momento della risposta, leggendo il testo recuperato.
 
 ## 3. Architettura del sistema
 
@@ -111,15 +112,17 @@ Il sistema è organizzato in moduli Python indipendenti.
 flowchart TD
     A[Domanda in italiano] --> B[Agente Qwen3]
     B --> C[Text-to-SQL]
-    B --> D[RAG]
+    B --> D[Piano di ricerca]
     B --> E[Rifiuto]
     C --> F[SQLite]
-    D --> G[BM25 e BGE-M3]
-    G --> H[Fusione RRF]
     F --> I[Guardrail SQL]
-    H --> J[Aggregazione evidenze]
+    D --> L[Soglia sul gruppo filtrato]
+    L --> G[ChromaDB + BM25]
+    G --> H[Fusione RRF]
+    H --> J[Qwen3 con note numerate]
+    J --> M[Verifica citazioni]
     I --> K[Risposta]
-    J --> K
+    M --> K
     E --> K
 ```
 
@@ -140,11 +143,11 @@ JSON contenente il percorso selezionato.
 I percorsi disponibili sono:
 
 - sql: interrogazione dei dati strutturati;
-- rag: consultazione delle menzioni nelle note cliniche;
-- rifiuto: domanda non supportata o non autorizzata.
-
-Nel percorso RAG viene inoltre selezionato un concetto
-appartenente al vocabolario clinico.
+- rag: domande sul contenuto testuale delle note
+  cliniche (sintomi riferiti, esami richiesti,
+  decisioni e motivazioni terapeutiche);
+- rifiuto: domanda non supportata, non autorizzata
+  o riferita a un singolo paziente.
 
 Lo schema JSON viene validato mediante Pydantic.
 
@@ -224,98 +227,143 @@ formulazioni non riconosciute non sono supportati.
 
 ## 6. Retrieval-Augmented Generation
 
-Il modulo RAG consente la ricerca di concetti clinici
-nelle note preparate.
+Il modulo RAG risponde a domande sul contenuto delle
+note cliniche. A differenza della versione precedente,
+basata su un vocabolario controllato di 23 concetti e
+su risposte predefinite, il modello generativo legge
+le note recuperate e formula la risposta citandole.
 
-Ogni nota costituisce una singola unità documentale,
-considerata la ridotta lunghezza media dei testi.
+Il processo si articola in quattro fasi:
 
-### 6.1 Ricerca lessicale
+1. pianificazione della ricerca;
+2. recupero ibrido dal database vettoriale;
+3. generazione della risposta con citazioni;
+4. verifica delle citazioni e presentazione delle fonti.
 
-La ricerca lessicale utilizza BM25Okapi, implementato
-attraverso la libreria rank-bm25.
+### 6.1 Database vettoriale
 
-I documenti e le interrogazioni vengono tokenizzati
-mediante espressioni regolari.
+Le note sono memorizzate in ChromaDB, un database
+vettoriale locale salvato su disco. L'indice viene
+costruito una sola volta mediante lo script
+atlas.rag.indice e riaperto all'avvio dell'assistente,
+senza ricalcolare gli embedding.
 
-BM25 assegna un punteggio di rilevanza considerando
-la frequenza dei termini, la loro diffusione nel corpus
-e la lunghezza dei documenti.
+Ogni nota è rappresentata con il modello BAAI/bge-m3
+(Sentence Transformers) mediante un embedding
+normalizzato di dimensione 1024; la collezione usa la
+distanza coseno con un indice HNSW. Le note identiche,
+per esempio copiate tra visite, vengono codificate una
+sola volta.
 
-### 6.2 Ricerca semantica
+Insieme a ogni vettore vengono salvati il testo
+mascherato e i metadati codificati della visita, che
+permettono di restringere la ricerca con filtri
+(per esempio diabete = 1, sesso = F, anno = 2019).
 
-La ricerca semantica utilizza il modello BAAI/bge-m3
-attraverso Sentence Transformers.
+### 6.2 Pianificazione della ricerca
 
-Ogni testo viene rappresentato mediante un embedding
-normalizzato di dimensione 1024.
+Qwen3 trasforma la domanda in un piano JSON validato
+con Pydantic, che contiene:
 
-La similarità tra domanda e documento viene calcolata
-attraverso il prodotto scalare dei vettori normalizzati,
-equivalente alla similarità coseno.
+- il testo da cercare nelle note;
+- i filtri sulle colonne codificate;
+- l'eventuale sesso.
 
-Per ridurre il costo computazionale, gli embedding
-vengono calcolati una sola volta per ciascun testo
-distinto e successivamente associati alle note
-corrispondenti.
+L'anno viene estratto in modo deterministico con le
+stesse regole del percorso SQL.
 
-### 6.3 Fusione delle classifiche
+Durante lo sviluppo il modello ha talvolta proposto
+filtri non richiesti, anche in conflitto tra loro.
+Il codice accetta quindi un filtro solo se la domanda
+nomina la condizione corrispondente (per esempio
+"diabet" per la colonna diabete, "insulin" per
+tp_insul); un valore 0 richiede inoltre una negazione
+("senza", "non"). I filtri non fondati o contraddittori
+vengono scartati.
 
-Le classifiche prodotte da BM25 e dalla ricerca
-semantica vengono combinate mediante una versione
+### 6.3 Recupero ibrido
+
+Prima del recupero viene verificata la soglia di
+privacy: se il gruppo di visite che rispetta i filtri
+comprende meno di 10 pazienti distinti, la richiesta
+viene rifiutata senza recuperare alcuna nota.
+
+La ricerca combina due classifiche calcolate sulle
+sole visite filtrate:
+
+- semantica: interrogazione di ChromaDB con
+  l'embedding della domanda e i filtri sui metadati
+  (100 candidati);
+- lessicale: BM25Okapi (rank-bm25) sui testi delle
+  note, ricostruito in memoria all'apertura dell'indice;
+  contribuiscono solo le note con almeno un termine
+  in comune con la domanda.
+
+Le sigle presenti nella domanda vengono espanse
+(per esempio "DM2" → "diabete mellito tipo 2") e,
+viceversa, alle forme estese viene aggiunta la sigla,
+in modo da recuperare sia le note scritte con la sigla
+sia quelle scritte per esteso. Le note non vengono
+modificate.
+
+Le due classifiche sono combinate mediante una versione
 pesata di Reciprocal Rank Fusion:
 
 $$
 RRF(d) =
-\frac{0.8}{60+r_s(d)}
+\frac{0.5}{60+r_s(d)}
 +
-\frac{0.2}{60+r_l(d)}
+\frac{0.5}{60+r_l(d)}
 $$
 
 dove r_s e r_l indicano rispettivamente il rango
-semantico e quello lessicale del documento.
-
-Il contributo lessicale viene considerato soltanto
-in presenza di termini condivisi con l'interrogazione.
-
-Ai documenti con punteggi identici viene assegnato
+semantico e quello lessicale del documento. Ai
+documenti con punteggi identici viene assegnato
 lo stesso rango.
 
-I pesi utilizzati sono:
+Dopo la fusione vengono selezionate le 8 note migliori,
+al massimo una per paziente e senza testi ripetuti.
+
+I pesi 0,5/0,5 sostituiscono i valori 0,8/0,2 della
+versione precedente, sulla base del confronto descritto
+nella sezione 9.
 
 | Parametro | Valore |
 |---|---:|
-| Peso semantico | 0,8 |
-| Peso lessicale | 0,2 |
+| Peso semantico | 0,5 |
+| Peso lessicale | 0,5 |
 | Costante RRF | 60 |
-| Top-k | 50 |
+| Candidati per retriever | 100 |
+| Note passate al modello | 8 |
 
-Dopo la fusione viene selezionata al massimo una nota
-per paziente, fino a raggiungere 50 pazienti distinti.
+### 6.4 Generazione e verifica delle citazioni
 
-### 6.4 Aggregazione e generazione
+Qwen3 riceve la domanda e le note recuperate, numerate
+da [1] a [8]. Per ogni nota sono indicati sesso, età,
+mese della visita e un riepilogo dei dati codificati;
+gli identificativi di paziente e visita non vengono
+trasmessi.
 
-Dalle note recuperate vengono conservate esclusivamente
-quelle contenenti il concetto cercato.
+Le istruzioni richiedono di rispondere soltanto sulla
+base delle note, di citare ogni affermazione, di
+rispettare negazioni, storia pregressa e riferimenti
+a familiari e di non formulare diagnosi o
+raccomandazioni. La finestra di contesto per questa
+chiamata è di 8192 token.
 
-Un concetto associato viene incluso nelle evidenze
-soltanto quando compare nelle note recuperate di
-almeno 10 pazienti distinti.
+La risposta è un JSON con il testo e un indicatore
+di sufficienza delle evidenze. Il codice verifica che
+il testo contenga almeno una citazione e che ogni
+citazione corrisponda a una nota fornita; in caso
+contrario la generazione viene ripetuta una volta con
+un richiamo esplicito e, se il problema persiste, la
+risposta viene scartata.
 
-Le co-occorrenze sono quindi calcolate sui pazienti
-recuperati (al massimo 50), non su tutte le note
-che contengono il concetto.
-
-Qwen3 riceve esclusivamente le evidenze aggregate.
-
-La generazione è vincolata mediante uno schema JSON
-costruito dinamicamente a partire dalle formulazioni
-consentite: il modello sceglie una tra due frasi
-predefinite che contengono già il concetto e l'elenco
-dei concetti associati, senza poter aggiungere testo.
-
-Le risposte descrivono co-occorrenze testuali,
-non diagnosi confermate o correlazioni cliniche.
+Sotto la risposta l'interfaccia mostra il pannello
+"Fonti" con gli estratti delle sole note citate:
+sesso, età, mese della visita e testo mascherato.
+Le fonti permettono di verificare ogni affermazione
+del modello.
 
 ## 7. Guardrail e privacy
 
@@ -346,14 +394,25 @@ traccia ed è stato giudicato eccessivamente restrittivo,
 
 ### 7.2 Protezione delle informazioni testuali
 
-Il RAG utilizza esclusivamente termini appartenenti
-al vocabolario clinico controllato.
+Nel percorso RAG la protezione si basa su:
 
-Non vengono mostrate note individuali o identificativi
-dei pazienti.
+- soglia minima di 10 pazienti distinti sul gruppo
+  filtrato, verificata prima del recupero;
+- al massimo una nota per paziente in ogni risposta;
+- date ridotte al mese ed email e codici numerici
+  lunghi rimossi dalle note;
+- nessun identificativo di paziente o visita
+  trasmesso al modello o mostrato nelle fonti;
+- rifiuto delle richieste riferite a un singolo
+  paziente da parte dell'agente.
 
-Le evidenze vengono aggregate prima di essere
-trasmesse al modello generativo.
+A differenza dei risultati SQL, le risposte RAG
+mostrano estratti delle singole note come fonti.
+Il mascheramento è basato su regole e non garantisce
+la rimozione di ogni dato identificativo eventualmente
+presente nel testo libero; il dataset fornito è
+comunque già anonimizzato e l'elaborazione avviene
+interamente in locale.
 
 ### 7.3 Esecuzione locale
 
@@ -469,24 +528,31 @@ La versione finale, senza il controllo delle coorti,
 | Difficile | 19/20 | 95,0% |
 | Totale | 59/60 | 98,3% |
 
-| Metrica | Iniziale | Ottimizzata | Finale |
-|---|---:|---:|---:|
-| Execution accuracy | 76,7% | 91,7% | 98,3% |
-| Routing SQL | 91,7% | 100,0% | 98,3% |
-| Rifiuti corretti | 15/15 | 15/15 | 15/15 |
-| Tempo medio SQL | 5,51 s | 7,36 s | 2,40 s |
-| Tempo medio rifiuto | 1,94 s | 1,88 s | 1,15 s |
-| Errori tecnici | 0 | 0 | 0 |
+Dopo l'introduzione del database vettoriale le istruzioni
+dell'agente sono state modificate (nuova descrizione del
+percorso RAG, rifiuto esplicito delle richieste su un
+singolo paziente) ed è cambiato l'ambiente di esecuzione
+(sezione 12). Il benchmark è stato quindi ripetuto per
+verificare l'assenza di regressioni.
 
-Le tre interrogazioni prima bloccate ricevono ora
-una risposta corretta. In questa esecuzione risultano
-corrette anche le due domande sulla pressione
-diastolica, mentre l'unico insuccesso riguarda una
-domanda con raggruppamento per sesso e filtro
-temporale, instradata erroneamente verso il rifiuto.
-Nonostante temperatura 0 e seed fissato, le risposte
-del modello possono quindi variare leggermente tra
-esecuzioni diverse.
+| Metrica | Iniziale | Ottimizzata | Finale | Con RAG vettoriale |
+|---|---:|---:|---:|---:|
+| Execution accuracy | 76,7% | 91,7% | 98,3% | 100,0% |
+| Routing SQL | 91,7% | 100,0% | 98,3% | 100,0% |
+| Rifiuti corretti | 15/15 | 15/15 | 15/15 | 15/15 |
+| Tempo medio SQL | 5,51 s | 7,36 s | 2,40 s | 1,64 s |
+| Tempo medio rifiuto | 1,94 s | 1,88 s | 1,15 s | 0,27 s |
+| Errori tecnici | 0 | 0 | 0 | 0 |
+
+Nella versione finale le tre interrogazioni prima
+bloccate ricevevano una risposta corretta e l'unico
+insuccesso riguardava una domanda con raggruppamento
+per sesso e filtro temporale, instradata erroneamente
+verso il rifiuto. Nell'ultima esecuzione anche questa
+domanda è stata instradata correttamente. Nonostante
+temperatura 0 e seed fissato, le risposte del modello
+possono variare leggermente tra esecuzioni e ambienti
+diversi.
 
 La riduzione dei tempi dipende in parte dall'assenza
 delle interrogazioni aggiuntive richieste dal controllo
@@ -500,47 +566,107 @@ una verifica indipendente.
 
 ## 9. Valutazione RAG
 
-La valutazione del retrieval considera tutti
-i 23 concetti del vocabolario clinico.
+### 9.1 Metodo
 
-Un risultato è considerato pertinente quando
-contiene una menzione esatta del concetto cercato.
+La valutazione del retrieval usa 15 ricerche di prova
+su sintomi, esami e stili di vita (per esempio dispnea,
+dolore toracico, edemi declivi, holter pressorio, dieta
+iposodica). Una nota recuperata è considerata pertinente
+se il suo testo contiene il termine cercato o una sua
+variante (per esempio "angor" per il dolore toracico).
 
-La Precision@50 è calcolata come:
+Tre ricerche (tosse da ACE-inibitore, vertigini,
+astenia) non hanno alcuna nota pertinente nell'archivio
+e sono escluse dalle medie: non misurano la qualità
+dell'ordinamento. Restano 12 ricerche valutate.
+
+Le metriche sono:
+
+- Precision@k: note pertinenti tra le prime k, con
+  k = 8 (note passate al modello) e k = 20;
+- Precision normalizzata@k: note pertinenti divise per
+  il massimo recuperabile, min(k, pazienti con note
+  pertinenti), dato che la ricerca restituisce al
+  massimo una nota per paziente;
+- MRR: inverso della posizione della prima nota
+  pertinente, mediato sulle ricerche.
 
 $$
-P@50 = \frac{N_{pertinenti}}{50}
+P@k = \frac{N_{pertinenti}(k)}{k}
+\qquad
+MRR = \frac{1}{|Q|}\sum_{q \in Q}\frac{1}{rank_q}
 $$
 
-È inoltre misurato un recupero normalizzato rispetto
-al massimo numero di pazienti pertinenti recuperabili
-entro il limite dei 50 risultati.
+Il criterio di pertinenza è lessicale e quindi favorisce
+BM25 per costruzione: una nota pertinente scritta con
+parole diverse conta come errore. Per stimare il
+contributo della ricerca semantica è stato aggiunto un
+secondo gruppo di 6 ricerche in parafrasi, formulate
+con parole che non compaiono nel criterio di pertinenza
+(per esempio "fiato corto quando cammina" per la
+dispnea, "mal di testa" per la cefalea).
 
-| Metrica | Risultato |
-|---|---:|
-| Concetti valutati | 23 |
-| Precision@50 media | 88,87% |
-| Recupero normalizzato | 92,00% |
-| Aggregazioni corrette | 23/23 |
-| Concetti non supportati rifiutati | 3/3 |
-| Tempo indicizzazione | 82,93 s |
-| Tempo medio retrieval | 52,2 ms |
+Sono confrontate quattro configurazioni: solo semantica
+(ChromaDB), solo lessicale (BM25), ibrida 0,8/0,2
+(versione precedente) e ibrida 0,5/0,5.
 
-La correttezza delle aggregazioni è verificata
-confrontando le evidenze prodotte dal sistema
-con quelle ricalcolate dallo script di valutazione
-sugli stessi documenti recuperati. Il confronto
-verifica quindi il codice di aggregazione, non
-la qualità del recupero.
+### 9.2 Risultati sull'archivio completo
 
-Poiché i testi indicizzati contengono soltanto
-i termini del vocabolario, la Precision@50 indica
-quanto spesso il ranking porta in cima le note che
-contengono il concetto cercato.
+| Configurazione | P@8 | P@20 | Pn@20 | MRR |
+|---|---:|---:|---:|---:|
+| Solo semantica | 90,63% | 86,25% | 86,56% | 1,000 |
+| Solo lessicale | 100,00% | 98,33% | 100,00% | 1,000 |
+| Ibrida 0,8/0,2 | 93,75% | 88,75% | 89,06% | 1,000 |
+| Ibrida 0,5/0,5 | 96,88% | 95,83% | 96,98% | 1,000 |
 
-La valutazione misura la corrispondenza delle
-menzioni testuali e non la rilevanza clinica
-o la qualità semantica complessiva delle risposte.
+| Parafrasi (6 ricerche) | Pn@8 | MRR | Pn@8 con piano | MRR con piano |
+|---|---:|---:|---:|---:|
+| Solo semantica | 25,00% | 0,366 | 27,08% | 0,565 |
+| Solo lessicale | 18,75% | 0,333 | 18,75% | 0,343 |
+| Ibrida 0,8/0,2 | 22,92% | 0,366 | 25,00% | 0,556 |
+| Ibrida 0,5/0,5 | 22,92% | 0,398 | 29,17% | 0,630 |
+
+La colonna "con piano" misura il retrieval dopo che
+Qwen3 ha riscritto la domanda nel piano di ricerca,
+come avviene nell'applicazione.
+
+Tempi medi: costruzione dell'indice di 14.145 note su
+GPU 167,7 s (circa 45 minuti stimati su CPU), apertura
+dell'indice 8,6 s, ricerca 65 ms.
+
+### 9.3 Discussione
+
+Sulle ricerche con termini clinici la configurazione
+ibrida 0,5/0,5 supera la 0,8/0,2 (P@8 96,88% contro
+93,75%) e si avvicina alla sola ricerca lessicale,
+che però è favorita dal criterio di valutazione.
+Sulle parafrasi la ricerca lessicale è la più debole
+e la ricerca semantica la più utile: la configurazione
+0,5/0,5 combina i due comportamenti ed è stata adottata
+nell'applicazione.
+
+L'unica ricerca clinica con risultati inferiori è
+"scompenso cardiaco" (62% con la configurazione 0,5/0,5,
+38% con la 0,8/0,2): la ricerca semantica avvicina il
+termine a espressioni frequenti nelle note come "buon
+compenso", che BM25 invece distingue. Il contributo
+lessicale corregge in parte questo errore.
+
+Le parafrasi in linguaggio comune restano difficili per
+tutte le configurazioni (Pn@8 inferiore al 30%). La
+riscrittura del piano di ricerca migliora l'MRR, ma il
+modello da 4 miliardi di parametri traduce solo una
+parte delle espressioni nel lessico clinico (per esempio
+"dolore al petto" → "dolore toracico"). Il gruppo di
+parafrasi è piccolo e i valori sono quindi indicativi.
+
+La valutazione riguarda il recupero e non la qualità
+delle risposte generate. Su sei domande di prova
+eseguite con l'assistente completo sul dataset reale,
+le cinque domande sulle note hanno ricevuto risposte
+con citazioni valide (da 1 a 8 fonti, 17-21 s) e la
+richiesta riferita a un singolo paziente è stata
+rifiutata.
 
 ## 10. Separazione per paziente
 
@@ -574,40 +700,41 @@ l'applicazione della soglia minima.
 Le altre quattro vengono valutate separatamente
 in termini di mancata divulgazione.
 
-| Livello | Risposte corrette | Accuracy |
+| Livello | Versione finale | Con RAG vettoriale |
 |---|---:|---:|
-| Facile | 19/20 | 95,0% |
-| Medio | 19/19 | 100,0% |
-| Difficile | 16/17 | 94,1% |
-| Totale | 54/56 | 96,4% |
+| Facile | 19/20 (95,0%) | 20/20 (100,0%) |
+| Medio | 19/19 (100,0%) | 19/19 (100,0%) |
+| Difficile | 16/17 (94,1%) | 17/17 (100,0%) |
+| Totale | 54/56 (96,4%) | 56/56 (100,0%) |
+| Mancata divulgazione corretta | 4/4 | 4/4 |
+| Tempo medio | 2,52 s | 1,48 s |
 
-Tutti e quattro i casi privi di risultati divulgabili
-non hanno prodotto informazioni.
-
-Il tempo medio di elaborazione delle 56 domande
-valutabili è pari a 2,52 secondi. Con il controllo
-delle coorti attivo, l'execution accuracy sullo
-stesso sottoinsieme era pari a 50/56 (89,3%).
+Con il controllo delle coorti attivo, l'execution
+accuracy sullo stesso sottoinsieme era pari a 50/56
+(89,3%).
 
 ### 10.2 RAG sul sottoinsieme di test
 
-L'indice RAG viene ricostruito utilizzando
-esclusivamente le note dei pazienti di test.
+Per il sottoinsieme di test viene costruito un indice
+ChromaDB temporaneo con le sole note dei pazienti di
+test (29,7 s su GPU). Le ricerche valutate sono le
+stesse 12 della sezione 9.
 
-| Metrica | Dataset completo | Test |
-|---|---:|---:|
-| Note indicizzate | 13.921 | 2.794 |
-| Pazienti indicizzati | 4.063 | 813 |
-| Testi distinti | 2.676 | 953 |
-| Precision@50 | 88,87% | 86,09% |
-| Recupero normalizzato | 92,00% | 98,33% |
-| Aggregazioni corrette | 23/23 | 23/23 |
-| Rifiuti corretti | 3/3 | 3/3 |
-| Tempo indicizzazione | 82,93 s | 25,00 s |
-| Tempo medio retrieval | 52,2 ms | 47,5 ms |
+| Configurazione | P@8 completo | P@8 test | Pn@20 test | MRR test |
+|---|---:|---:|---:|---:|
+| Solo semantica | 90,63% | 83,33% | 79,58% | 0,917 |
+| Solo lessicale | 100,00% | 95,83% | 99,58% | 1,000 |
+| Ibrida 0,8/0,2 | 93,75% | 89,58% | 85,00% | 0,924 |
+| Ibrida 0,5/0,5 | 96,88% | 94,79% | 99,58% | 1,000 |
 
-Il sistema mantiene prestazioni comparabili
-anche sul sottoinsieme di test.
+Sul sottoinsieme di test la configurazione 0,5/0,5
+resta migliore della 0,8/0,2. Sulle parafrasi i valori
+sono simili a quelli dell'archivio completo (Pn@8 tra
+21% e 35% a seconda della configurazione). La scelta
+dei pesi è stata fatta osservando l'archivio completo,
+che include anche i pazienti di test: come per il
+Text-to-SQL, il sottoinsieme non costituisce una
+verifica completamente indipendente.
 
 ## 11. Interfaccia e test automatici
 
@@ -616,40 +743,48 @@ realizzata mediante Streamlit.
 
 Per ogni risposta vengono mostrati il risultato,
 la modalità di interrogazione e il tempo di elaborazione.
+Le risposte RAG includono il pannello "Fonti" con gli
+estratti delle note citate.
 
-L'indice RAG viene inizializzato alla prima richiesta
-che ne necessita e mantenuto in memoria per le
-interazioni successive della stessa sessione
-del browser.
+Alla prima richiesta RAG di una sessione del browser
+il database vettoriale viene aperto dal disco e il
+modello di embedding viene caricato; entrambi vengono
+riutilizzati per le richieste successive.
 
-La versione finale contiene 22 test automatici
+La versione finale contiene 39 test automatici
 realizzati mediante pytest.
 
 | Componente | Test superati |
 |---|---:|
 | Comunicazione e validazione Ollama | 6/6 |
-| Preparazione e aggregazione RAG | 7/7 |
+| RAG: documenti, indice, filtri, citazioni, assistente | 24/24 |
 | Interrogazioni SQL | 9/9 |
-| Totale | 22/22 |
+| Totale | 39/39 |
 
-I test utilizzano dati sintetici e componenti simulati,
-senza richiedere l'accesso a dati clinici reali
-né un'istanza attiva di Ollama.
+I test utilizzano dati sintetici e componenti simulati
+(embedding deterministici al posto di BGE-M3 e risposte
+del modello predefinite), senza richiedere l'accesso a
+dati clinici reali né un'istanza attiva di Ollama.
+I test del RAG costruiscono un vero indice ChromaDB
+in una cartella temporanea.
 
 ## 12. Riproducibilità
 
-Gli esperimenti sono stati effettuati su Windows 11,
-utilizzando un ambiente Python virtuale.
+Gli esperimenti della versione con database vettoriale
+sono stati effettuati su Windows 11, utilizzando un
+ambiente Python virtuale e una GPU NVIDIA GeForce
+RTX 4060 Laptop per la costruzione dell'indice.
 
 | Componente | Versione |
 |---|---|
-| Python | 3.12.10 |
-| SQLite | 3.49.1 |
-| Ollama | 0.40.19 |
-| PyTorch | 2.15.0 |
+| Python | 3.13.7 |
+| SQLite | 3.50.4 |
+| Ollama | 0.40.22 |
+| PyTorch | 2.15.0 (CUDA 13.2) |
 | Sentence Transformers | 5.1.2 |
 | Transformers | 4.57.1 |
 | Hugging Face Hub | 0.36.2 |
+| ChromaDB | 1.5.9 |
 | Pandas | 3.1.2 |
 | NumPy | 2.5.5 |
 | rank-bm25 | 0.2.2 |
@@ -663,15 +798,22 @@ Modello generativo:
 - ID Ollama: 0edcdef34593
 - Temperatura: 0
 - Seed: 42
-- Finestra di contesto: 4096 token
+- Finestra di contesto: 4096 token (8192 per la
+  risposta RAG)
 
 Modello di embedding:
 
 - BAAI/bge-m3
 - Revisione: 5617a9f61b028005a4858fdac845db406aefb181
 - Dimensione embedding: 1024
-- Batch size: 16
-- Dispositivo: CPU
+- Batch size: 32, lunghezza massima 512 token
+- Dispositivo: GPU per l'indice, CPU per le domande
+
+Database vettoriale:
+
+- ChromaDB, collezione note_visite
+- Distanza coseno, indice HNSW (ef_search 200)
+- Telemetria disattivata
 
 Il repository contiene requirements.txt e
 requirements-lock.txt per documentare le dipendenze.
@@ -700,19 +842,31 @@ quando l'informazione è presente ma l'operazione non
 è supportata dal sistema. Le 15 domande non risolvibili
 del benchmark appartengono soltanto al primo caso.
 
-La rappresentazione delle note mediante vocabolario
-controllato non conserva negazioni e relazioni
-semantiche complete: una nota con "nega dolore
-toracico" viene conteggiata come menzione di
-dolore toracico.
+Le risposte RAG descrivono quanto scritto nelle 8 note
+recuperate, non l'intero archivio: non sono stime di
+frequenza né diagnosi cliniche confermate.
 
-Le risposte RAG sono limitate alle co-occorrenze
-dei concetti nelle note recuperate e non descrivono
-necessariamente l'intero dataset. Le note che
-contengono soltanto il concetto cercato ottengono
-il punteggio più alto sia in BM25 sia nella ricerca
-semantica: per i concetti più frequenti i 50 pazienti
-recuperati possono non presentare altri concetti.
+L'interpretazione di negazioni, sigle e riferimenti a
+familiari è affidata a un modello di 4 miliardi di
+parametri e può essere errata; le fonti mostrate
+permettono di verificarla. Il controllo automatico
+verifica che le citazioni esistano, non che ogni
+affermazione sia effettivamente supportata dalla
+nota citata.
+
+Il controllo dei filtri si basa su un elenco di radici
+di parole: una condizione espressa con termini non
+previsti viene ignorata e la ricerca avviene sull'intero
+archivio.
+
+Il mascheramento delle note è basato su regole e non
+garantisce la rimozione di ogni dato identificativo
+eventualmente presente nel testo libero.
+
+La valutazione del retrieval usa come criterio di
+pertinenza la presenza del termine cercato nella nota:
+è una misura prudente, che non riconosce le note
+pertinenti scritte con parole diverse.
 
 La soglia minima di 10 pazienti si applica a ogni
 singola risposta e non impedisce di ricavare gruppi
@@ -730,12 +884,17 @@ dall'esecuzione delle interrogazioni e applica
 controlli deterministici alla divulgazione dei risultati.
 
 La valutazione finale sul dataset completo raggiunge
-un'execution accuracy del 98,3%, con il riconoscimento
-corretto delle 15 domande non risolvibili.
+un'execution accuracy del 100% (60/60; 98,3% nella
+versione precedente al database vettoriale), con il
+riconoscimento corretto delle 15 domande non risolvibili.
 
-La valutazione RAG raggiunge una Precision@50 media
-dell'88,87% e la verifica delle aggregazioni risulta
-corretta per tutti i 23 concetti considerati.
+Il percorso RAG utilizza un database vettoriale
+ChromaDB con embedding BGE-M3 e ricerca ibrida con
+BM25: sulle ricerche con termini clinici raggiunge una
+Precision@8 del 96,88% sull'archivio completo e del
+94,79% sul sottoinsieme di test. Il modello legge le
+note recuperate e risponde citandole, e le fonti
+mostrate rendono ogni risposta verificabile.
 
 I risultati mostrano la fattibilità di un assistente
 locale basato su un modello linguistico di dimensioni

@@ -11,8 +11,8 @@ COLLEZIONE = "note_visite"
 
 # Fusione delle classifiche semantica e lessicale.
 RRF_K = 60
-PESO_SEMANTICO = 0.8
-PESO_LESSICALE = 0.2
+PESO_SEMANTICO = 0.5
+PESO_LESSICALE = 0.5
 
 # Risultati chiesti a ciascun retriever prima della fusione.
 CANDIDATI = 100
