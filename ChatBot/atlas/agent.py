@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict
 
 from .llm import OllamaLLM
 from .rag.note import VOCABOLARIO
-from .sql.query import COLONNE_BINARIE, COLONNE_MEDIE
+from .sql.schema import COLONNE_BINARIE, COLONNE_NUMERICHE
 
 
 class Instradamento(BaseModel):
@@ -30,7 +30,7 @@ Domande sui dati strutturati che richiedono conteggi
 di pazienti distinti, conteggi di visite o medie.
 
 Colonne numeriche disponibili per le medie:
-{", ".join(sorted(COLONNE_MEDIE))}
+{", ".join(sorted(COLONNE_NUMERICHE))}
 
 Colonne binarie disponibili per i filtri:
 {", ".join(sorted(COLONNE_BINARIE))}
@@ -38,6 +38,9 @@ Colonne binarie disponibili per i filtri:
 Sono supportati filtri per uno specifico anno,
 combinazioni di filtri binari e raggruppamenti
 per anno della visita o sesso.
+Sono supportati anche percentuali, minimi e massimi,
+soglie sui valori numerici, filtri per sesso e
+intervalli di anni.
 
 Le domande possono combinare queste operazioni.
 Riconosci anche i sinonimi italiani delle colonne.
@@ -52,7 +55,8 @@ I concetti disponibili nelle note sono:
 RIFIUTO:
 Domande estranee al dataset, richieste di dati
 individuali, informazioni identificative,
-modifiche ai dati o operazioni non supportate.
+modifiche ai dati o informazioni assenti dalle
+colonne disponibili.
 
 Regole:
 - Usa sql per le interrogazioni quantitative

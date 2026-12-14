@@ -1,199 +1,130 @@
+"""Traduzione delle domande in query SQL tramite il modello locale.
 
-"""Traduzione delle domande in piani SQL strutturati."""
+COSA FA QUESTO FILE
+Manda la domanda dell'utente al modello (Qwen3 4B, eseguito con Ollama) e
+riceve indietro la query SQL che risponde a quella domanda.
 
-import re
-from typing import Literal
+Al modello si danno:
+  - le istruzioni SYSTEM_SQL, cioè cosa contiene la tabella visite (presa da
+    schema.py), le regole per scrivere la query e qualche esempio;
+  - la domanda dell'utente.
 
-from pydantic import BaseModel, ConfigDict, Field
+Il modello risponde con un JSON di due campi, per esempio:
+
+    {"sql": "SELECT COUNT(DISTINCT id_paziente) AS pazienti
+             FROM visite WHERE ipertensione = 1",
+     "descrizione": "Pazienti con ipertensione registrata"}
+
+Questo file NON esegue la query: la restituisce e basta. Prima di arrivare al
+database passerà dal controllo in query.py.
+"""
+
+from pydantic import BaseModel, ConfigDict
 
 from ..llm import OllamaLLM
-from .query import (
-    PianoSQL,
-    COLONNE_BINARIE,
-    COLONNE_MEDIE
-)
+from .schema import descrivi_schema
 
 
-ColonnaBinaria = Literal[tuple(sorted(COLONNE_BINARIE))]
-ColonnaNumerica = Literal[tuple(sorted(COLONNE_MEDIE))]
+class QuerySQL(BaseModel):
+    """Forma che deve avere il JSON restituito dal modello.
 
+    È una classe pydantic: descrive i campi e il loro tipo. Viene passata a
+    Ollama, che costringe il modello a rispondere esattamente con questi due
+    campi. Se la risposta non rispetta la forma, la lettura fallisce.
+    """
 
-class FiltroGenerato(BaseModel):
+    # extra="forbid": se il modello aggiunge altri campi, la risposta non è valida.
     model_config = ConfigDict(extra="forbid")
 
-    colonna: ColonnaBinaria
-    valore: Literal[0, 1]
+    # La query SQL. "str | None" vuol dire: un testo, oppure null quando la
+    # domanda non si può risolvere (es. "Qual è il reddito medio?").
+    sql: str | None
+
+    # Etichetta mostrata nella risposta, per esempio "Pazienti ipertesi".
+    # Il numero invece viene sempre dal database, mai dal modello.
+    descrizione: str | None
 
 
-class PianoGenerato(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    operazione: Literal[
-        "conta_pazienti", "conta_visite", "media"
-    ]
-
-    colonna: ColonnaNumerica | None
-    filtri: list[FiltroGenerato]
-    anno: int | None = Field(ge=1, le=9999)
-    raggruppa_per: Literal["anno", "sesso"] | None
-
-
-class RispostaSQL(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    piano: PianoGenerato | None
-
-
+# Istruzioni per il modello, uguali per ogni domanda. Contengono:
+#   - la descrizione della tabella, generata da descrivi_schema() in schema.py;
+#   - le regole per scrivere la query;
+#   - quattro esempi di domanda e risposta, l'ultimo con una domanda da rifiutare.
+# Le domande degli esempi sono diverse da quelle usate per la valutazione,
+# altrimenti il modello vedrebbe già le risposte su cui viene misurato.
+# La "f" davanti alle virgolette permette di inserire {descrivi_schema()}.
 SYSTEM_SQL = f"""
-Sei un assistente che interpreta domande in italiano
-sul dataset clinico WINCARE.
+Sei un assistente che traduce domande in italiano in query SQL
+per SQLite sul dataset clinico WINCARE.
 
-La tabella visite contiene una riga per visita.
-Un paziente può avere più visite.
+{descrivi_schema()}
 
-Operazioni disponibili:
-- conta_pazienti: conta i pazienti distinti.
-- conta_visite: conta le visite.
-- media: calcola la media dei valori disponibili
-  nelle visite selezionate.
+Regole:
+- Scrivi una sola SELECT sulla tabella visite.
+- Restituisci soltanto risultati aggregati: COUNT, AVG, SUM, MIN, MAX.
+- "Quanti pazienti" si calcola con COUNT(DISTINCT id_paziente).
+- "Quante visite" si calcola con COUNT(*).
+- Una condizione registrata si scrive colonna = 1, una condizione
+  assente si scrive colonna = 0.
+- L'anno della visita è substr(data_visita, 1, 4), da confrontare
+  con un testo: substr(data_visita, 1, 4) = '2015'.
+- Per i raggruppamenti usa GROUP BY e riporta anche la colonna
+  del gruppo, per esempio SELECT sesso, COUNT(*) ... GROUP BY sesso.
+- Per le percentuali non usare sottoquery: per esempio
+  100.0 * AVG(tp_stat) oppure
+  100.0 * SUM(CASE WHEN pas_mmhg > 140 THEN 1 ELSE 0 END) / COUNT(*).
+- Dai alle colonne del risultato un alias breve in italiano.
+- Non usare join, sottoquery, CTE o altre tabelle.
+- Non restituire mai id_paziente né dati di singoli pazienti.
+- Usa solo le colonne elencate sopra.
 
-Colonne utilizzabili come filtri binari:
-{", ".join(sorted(COLONNE_BINARIE))}
+Il campo descrizione è una breve etichetta in italiano di ciò che
+la query calcola, senza il risultato.
 
-Il campo filtri è una lista di condizioni esplicite.
+Se la domanda richiede informazioni assenti dalla tabella, dati
+individuali o modifiche ai dati, restituisci sql e descrizione null.
 
-Regole fondamentali per i filtri:
-- Inserisci soltanto le condizioni richieste dalla domanda.
-- Usa 1 quando la condizione è richiesta come presente.
-- Usa 0 quando la condizione è richiesta come assente.
-- Non usare 0 per le condizioni non menzionate.
-- Se non sono richieste condizioni binarie, usa [].
-- Non aggiungere filtri per completare lo schema.
-- Non inserire più volte la stessa colonna.
-- Più filtri sono combinati con AND.
+Esempi:
 
-Esempi di interpretazione dei filtri:
+Domanda: Quanti pazienti con insufficienza renale cronica sono stati visitati prima del 2015?
+sql: SELECT COUNT(DISTINCT id_paziente) AS pazienti FROM visite WHERE insuff_renale_cronica = 1 AND substr(data_visita, 1, 4) < '2015'
+descrizione: Pazienti con insufficienza renale cronica visitati prima del 2015
 
-"Visite con BPCO":
-[{{"colonna": "bpco", "valore": 1}}]
+Domanda: Quante visite hanno una pressione sistolica superiore a 160 mmHg?
+sql: SELECT COUNT(*) AS visite FROM visite WHERE pas_mmhg > 160
+descrizione: Visite con pressione sistolica superiore a 160 mmHg
 
-"Visite con BPCO ma senza pregresso ictus":
-[
-    {{"colonna": "bpco", "valore": 1}},
-    {{"colonna": "pregresso_ictus", "valore": 0}}
-]
+Domanda: Qual è il potassio medio per sesso nelle visite con terapia con ACE-inibitori?
+sql: SELECT sesso, AVG(potassio) AS potassio_medio FROM visite WHERE tp_ace = 1 GROUP BY sesso
+descrizione: Potassio medio per sesso nelle visite con terapia con ACE-inibitori
 
-"Peso medio delle visite":
-[]
-
-Il campo anno seleziona le visite di uno specifico anno.
-Non riguarda l'anno di nascita o di diagnosi.
-Se non è richiesto un anno, usa null.
-
-Il campo raggruppa_per può contenere:
-- anno: raggruppamento per anno della visita.
-- sesso: raggruppamento per sesso registrato.
-- null: nessun raggruppamento.
-
-Colonne utilizzabili per calcolare una media:
-{", ".join(sorted(COLONNE_MEDIE))}
-
-Per i conteggi, imposta colonna a null.
-Per le medie, specifica la colonna richiesta.
-
-Non omettere condizioni richieste dalla domanda.
-Non aggiungere condizioni non richieste.
-Non inventare colonne o informazioni.
-Non calcolare direttamente il risultato.
-Non identificare singoli pazienti.
-
-Se la domanda non è risolvibile con le operazioni
-disponibili, oppure richiede informazioni assenti
-o non autorizzate, restituisci un piano null.
-
-Rispetta lo schema JSON fornito.
+Domanda: Come si chiama il paziente più anziano?
+sql: null
+descrizione: null
 """
 
 
-def estrai_anno(domanda: str) -> int | None:
-    anni = re.findall(r"\b[1-9]\d{3}\b", domanda)
+def genera_query(domanda: str, llm=None) -> QuerySQL | None:
+    """Chiede al modello la query SQL per la domanda.
 
-    if not anni:
-        return None
-
-    if len(anni) != 1:
-        raise ValueError("Intervalli temporali non supportati.")
-
-    prefisso = r"(?:nel|nell['’]anno|durante il|per l['’]anno)"
-
-    match = re.search(
-        rf"\b{prefisso}\s+([1-9]\d{{3}})\s*[?!.]*\s*$",
-        domanda,
-        re.IGNORECASE
-    )
-
-    if match is None:
-        match = re.match(
-            rf"\s*{prefisso}\s+([1-9]\d{{3}})\s*,\s*\S",
-            domanda,
-            re.IGNORECASE
-        )
-
-    esclusioni = re.search(
-        r"\b(?:non\s+nel|non\s+nell['’]anno|non\s+durante|"
-        r"non\s+per|prima|dopo|fino|tranne|eccetto|"
-        r"escludendo|confront\w*|rispetto|dal)\b",
-        domanda,
-        re.IGNORECASE
-    )
-
-    if match is None or esclusioni:
-        raise ValueError("Condizione temporale non supportata.")
-
-    return int(match.group(1))
-
-
-def genera_piano(domanda: str, llm=None) -> PianoSQL | None:
-    try:
-        anno = estrai_anno(domanda)
-    except ValueError:
-        return None
-
+    Restituisce un oggetto QuerySQL (con .sql e .descrizione), oppure None se
+    il modello dice che la domanda non si può risolvere.
+    Il parametro llm serve ai test, per usare un modello finto.
+    """
     if llm is None:
         llm = OllamaLLM()
 
-    dati = llm.genera_json(
-        SYSTEM_SQL,
-        domanda,
-        RispostaSQL
-    )
+    # Chiamata al modello. Si passano: le istruzioni, la domanda e la forma
+    # del JSON atteso. Si riceve un dizionario Python, es. {"sql": ..., "descrizione": ...}.
+    dati = llm.genera_json(SYSTEM_SQL, domanda, QuerySQL)
 
-    piano = RispostaSQL.model_validate(dati).piano
+    # Si trasforma il dizionario in un oggetto QuerySQL, controllando i tipi.
+    risposta = QuerySQL.model_validate(dati)
 
-    if piano is None:
+    # Domanda non risolvibile. A volte il modello, invece del valore null,
+    # scrive la parola "null" tra virgolette: si trattano allo stesso modo.
+    if not risposta.sql or risposta.sql.strip().lower() in ("", "null"):
         return None
 
-    if piano.anno is not None and piano.anno != anno:
-        return None
-
-    filtri = {}
-
-    for filtro in piano.filtri:
-        if filtro.colonna in filtri:
-            raise ValueError("Filtro duplicato.")
-
-        filtri[filtro.colonna] = filtro.valore
-
-    colonna = (
-        piano.colonna
-        if piano.operazione == "media"
-        else None
-    )
-
-    return PianoSQL(
-        operazione=piano.operazione,
-        colonna=colonna,
-        filtri=filtri,
-        anno=anno,
-        raggruppa_per=piano.raggruppa_per
-    )
+    # Il chiamante dovrà passare risposta.sql a esegui_query (query.py),
+    # che la controlla prima di eseguirla.
+    return risposta

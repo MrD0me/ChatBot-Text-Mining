@@ -24,16 +24,23 @@ Il codice si trova nella cartella [ChatBot](ChatBot).
 
 | Metrica | Risultato |
 |---|---:|
-| Execution accuracy iniziale | 76,7% |
-| Execution accuracy finale | 98,3% |
-| Routing accuracy SQL finale | 98,3% |
+| Execution accuracy iniziale (piano JSON, 60 domande) | 76,7% |
+| Execution accuracy con piano JSON (60 domande) | 98,3% |
+| Execution accuracy finale (query del modello, 72 domande) | 100,0% |
+| Routing accuracy SQL finale | 100,0% |
 | Rifiuti corretti | 15/15 |
 | Precision@50 RAG | 88,87% |
-| Execution accuracy sul sottoinsieme test | 96,4% |
+| Execution accuracy sul sottoinsieme test (68 domande) | 100,0% |
 
-L'ottimizzazione e il sottoinsieme di test usano le stesse
-60 domande: il sottoinsieme di test cambia i pazienti,
-non le domande. I dettagli sono nella relazione tecnica.
+Nella versione finale il modello scrive la query SQL,
+che il codice controlla prima di eseguirla; la prima
+versione faceva compilare al modello un piano JSON.
+Le 72 domande comprendono 12 domande su operazioni che
+il piano non supportava (soglie, percentuali, sesso,
+intervalli di anni). L'ottimizzazione e il sottoinsieme
+di test usano le stesse domande: il sottoinsieme di test
+cambia i pazienti, non le domande. I dettagli sono nella
+relazione tecnica.
 
 ## Documentazione
 

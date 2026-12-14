@@ -49,6 +49,7 @@ scikit-learn==1.7.2
 scipy==1.18.1
 sentence-transformers==5.1.2
 setuptools==84.2.1
+sqlglot==30.40.0
 starlette==1.10.0
 streamlit==1.67.0
 sympy==1.14.0

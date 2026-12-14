@@ -119,6 +119,7 @@ ss = st.session_state
 ss.setdefault("assistente", None)
 ss.setdefault("messaggi", [])
 ss.setdefault("da_inviare", None)  # domanda scelta dal menu "Prova a chiedere"
+ss.setdefault("mostra_query", False)  # query SQL sotto le risposte: spenta di default
 
 if ss.assistente is None:
     ss.assistente = AssistenteWINCARE()
@@ -163,6 +164,11 @@ def mostra_risposta(m: dict) -> None:
     else:
         st.markdown(m["testo"])
 
+    # La query eseguita si mostra solo se attivata nelle impostazioni (finestra "?").
+    if ss.mostra_query and m.get("query"):
+        with st.expander("Query SQL eseguita", icon=":material/code:"):
+            st.code(m["query"], language="sql", wrap_lines=True)
+
     secondi = f'{m["secondi"]:.1f}'.replace(".", ",")
     st.markdown(
         f'<div class="piede-risposta"><span class="percorso {classe}">{simbolo}{etichetta}</span>'
@@ -201,8 +207,8 @@ def finestra_informazioni() -> None:
     st.markdown(
         '<div class="sezione">Come risponde ATLAS</div><div class="percorsi">'
         f'<div><span class="icona">{ICONA_GRAFICO}</span><div><div class="t">Dati delle visite</div>'
-        '<div class="d">La domanda diventa un piano di interrogazione, tradotto in SQL ed eseguito sul '
-        'database: conteggi di pazienti e visite, medie, per anno o per sesso.</div></div></div>'
+        '<div class="d">Il modello traduce la domanda in una query SQL; ATLAS la controlla '
+        '(solo risultati aggregati, almeno 10 pazienti) e la esegue in sola lettura.</div></div></div>'
         f'<div><span class="icona">{ICONA_NOTE}</span><div><div class="t">Note cliniche</div>'
         '<div class="d">Ricerca ibrida nelle note (BM25 e BGE-M3, fusi con RRF) e concetti che '
         'ricorrono insieme a quello richiesto.</div></div></div>'
@@ -220,6 +226,13 @@ def finestra_informazioni() -> None:
         '</div>',
         unsafe_allow_html=True
     )
+    st.markdown('<div class="sezione">Impostazioni</div>', unsafe_allow_html=True)
+    mostra = st.toggle("Mostra la query SQL sotto le risposte", value=ss.mostra_query)
+
+    if mostra != ss.mostra_query:
+        ss.mostra_query = mostra
+        st.rerun()  # chiude la finestra e aggiorna le risposte già in pagina
+
     st.markdown(
         '<div class="piede">Text Mining · UniNa DIETI — A.A. 2026/2027</div>',
         unsafe_allow_html=True
@@ -335,6 +348,7 @@ if domanda:
         "ruolo": "assistant",
         "testo": risposta.testo,
         "percorso": risposta.percorso,
+        "query": risposta.query,
         "secondi": secondi
     })
 
