@@ -8,6 +8,7 @@ import html
 import re
 import sqlite3
 from contextlib import closing
+from dataclasses import asdict
 from pathlib import Path
 from time import perf_counter
 
@@ -103,8 +104,8 @@ ESEMPI = [
      "Quanti pazienti sono stati visitati nel 2020?"),
     ("Qual è la pressione sistolica media?", ":material/monitor_heart:",
      "Qual è la pressione sistolica media?"),
-    ("Quali concetti sono associati alla dispnea?", ":material/description:",
-     "Quali concetti ricorrono nelle note che menzionano la dispnea?"),
+    ("Come viene descritta la dispnea nei diabetici?", ":material/description:",
+     "Come viene descritta la dispnea nelle note dei pazienti diabetici?"),
 ]
 
 MODELLO = "Qwen3 4B · Ollama"
@@ -163,6 +164,19 @@ def mostra_risposta(m: dict) -> None:
     else:
         st.markdown(m["testo"])
 
+    fonti = m.get("fonti") or []
+    if fonti:
+        with st.expander(f"Fonti · {len(fonti)} note cliniche", icon=":material/description:"):
+            st.markdown(
+                "".join(
+                    f'<div class="fonte"><span class="numero">[{f["numero"]}]</span>'
+                    f'<span class="chi">{html.escape(f["intestazione"])}</span>'
+                    f'<div class="estratto">{html.escape(f["estratto"])}</div></div>'
+                    for f in fonti
+                ),
+                unsafe_allow_html=True
+            )
+
     secondi = f'{m["secondi"]:.1f}'.replace(".", ",")
     st.markdown(
         f'<div class="piede-risposta"><span class="percorso {classe}">{simbolo}{etichetta}</span>'
@@ -204,8 +218,9 @@ def finestra_informazioni() -> None:
         '<div class="d">La domanda diventa un piano di interrogazione, tradotto in SQL ed eseguito sul '
         'database: conteggi di pazienti e visite, medie, per anno o per sesso.</div></div></div>'
         f'<div><span class="icona">{ICONA_NOTE}</span><div><div class="t">Note cliniche</div>'
-        '<div class="d">Ricerca ibrida nelle note (BM25 e BGE-M3, fusi con RRF) e concetti che '
-        'ricorrono insieme a quello richiesto.</div></div></div>'
+        '<div class="d">Database vettoriale ChromaDB con embedding BGE-M3 e ricerca ibrida con BM25 '
+        '(fusione RRF), filtrata sui dati codificati. Il modello legge le note recuperate e risponde '
+        'citandole come fonti.</div></div></div>'
         f'<div><span class="icona">{ICONA_DIVIETO}</span><div><div class="t">Richieste non supportate</div>'
         '<div class="d">Se i dati non permettono di rispondere, ATLAS lo dice invece di inventare.</div>'
         '</div></div></div>',
@@ -214,7 +229,8 @@ def finestra_informazioni() -> None:
     st.markdown(
         '<div class="sezione">Privacy</div><div class="righe">'
         '<span class="k">Database</span><span class="v">SQLite in sola lettura</span>'
-        '<span class="k">Risultati</span><span class="v">Solo aggregati</span>'
+        '<span class="k">Dati delle visite</span><span class="v">Solo aggregati</span>'
+        '<span class="k">Note cliniche</span><span class="v">Estratti senza identificativi, date al mese</span>'
         '<span class="k">Soglia minima</span><span class="v">10 pazienti distinti</span>'
         '<span class="k">Esecuzione</span><span class="v">Locale, senza servizi esterni</span>'
         '</div>',
@@ -322,8 +338,8 @@ if domanda:
 
         if ss.assistente.indice is None:
             etichetta += (
-                " Se riguarda le note cliniche, la prima volta va preparato l'indice:"
-                " può servire un paio di minuti."
+                " Se riguarda le note cliniche, la prima volta si apre il database vettoriale"
+                " e si carica il modello di embedding: può servire qualche decina di secondi."
             )
 
         with st.status(etichetta, expanded=False):
@@ -335,6 +351,7 @@ if domanda:
         "ruolo": "assistant",
         "testo": risposta.testo,
         "percorso": risposta.percorso,
+        "fonti": [asdict(f) for f in risposta.fonti],
         "secondi": secondi
     })
 

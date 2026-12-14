@@ -3,12 +3,14 @@
 
 import sqlite3
 
-from dataclasses import dataclass
+from chromadb.errors import ChromaError
+from dataclasses import dataclass, field
 from typing import Literal
 
 from .agent import instrada
 from .llm import OllamaLLM, ErroreLLM, RispostaNonValida
-from .rag.note_chat import rispondi_note
+from .rag.indice import IndiceMancante
+from .rag.risposta import Fonte, rispondi_note
 from .sql.query import PianoSQL, esegui_piano
 from .sql.text_to_sql import genera_piano
 
@@ -74,10 +76,17 @@ CONDIZIONI = {
 }
 
 
+INDICE_ASSENTE = (
+    "L'indice delle note cliniche non è ancora stato costruito. "
+    "Eseguire dalla cartella ChatBot: python -m atlas.rag.indice"
+)
+
+
 @dataclass
 class RispostaWINCARE:
     percorso: Literal["sql", "rag", "rifiuto", "errore"]
     testo: str
+    fonti: list[Fonte] = field(default_factory=list)
 
 
 def formatta_sql(piano: PianoSQL, risultato):
@@ -223,28 +232,42 @@ class AssistenteWINCARE:
 
             if scelta.percorso == "rag":
                 if self.indice is None:
-                    from .rag.note_index import IndiceNote
+                    from .rag.indice import IndiceNote
 
                     self.indice = IndiceNote()
 
-                testo = rispondi_note(
-                    scelta.concetto,
+                risposta = rispondi_note(
+                    domanda,
                     self.indice,
                     self.llm
                 )
 
-                return RispostaWINCARE("rag", testo)
+                if risposta.esito == "rifiuto":
+                    return RispostaWINCARE(
+                        "rifiuto",
+                        NON_DISPONIBILE
+                    )
+
+                return RispostaWINCARE(
+                    "rag",
+                    risposta.testo,
+                    risposta.fonti
+                )
 
             return RispostaWINCARE(
                 "rifiuto",
                 NON_DISPONIBILE
             )
 
+        except IndiceMancante:
+            return RispostaWINCARE("errore", INDICE_ASSENTE)
+
         except (
             ErroreLLM,
             RispostaNonValida,
             ValueError,
             sqlite3.Error,
+            ChromaError,
             OSError
         ):
             return RispostaWINCARE(

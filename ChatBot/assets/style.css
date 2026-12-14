@@ -233,6 +233,13 @@ html, body, [data-testid="stApp"] { font-family: "Segoe UI", system-ui, -apple-s
 .percorso.errore { color: #b4432f; background: #fdeeea; border-color: #f6cdc3; }
 .meta { margin-left: auto; font-size: .74rem; color: #8a94a8; white-space: nowrap; }
 
+/* Fonti delle risposte RAG: estratti mascherati delle note citate. */
+.fonte { padding: .55rem .75rem; margin: .45rem 0; border-left: 3px solid var(--blu-bordo);
+  background: rgba(227, 238, 253, .45); border-radius: 0 .6rem .6rem 0; }
+.fonte .numero { font-weight: 700; color: var(--blu-scuro); margin-right: .35rem; }
+.fonte .chi { font-size: .78rem; font-weight: 600; color: var(--grigio); }
+.fonte .estratto { margin-top: .25rem; font-size: .88rem; color: var(--inchiostro); line-height: 1.45; }
+
 /* ------------------------------------------------------------ pulsante "?" in alto a destra */
 /* Non c'è barra laterale: le informazioni sul sistema si aprono da qui. */
 [data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], [data-testid="stExpandSidebarButton"] { display: none !important; }

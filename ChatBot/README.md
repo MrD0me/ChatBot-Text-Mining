@@ -10,16 +10,19 @@ Il sistema utilizza Qwen3 4B Instruct per instradare
 le domande verso tre percorsi:
 
 - SQL: interrogazioni aggregate dei dati strutturati.
-- RAG: ricerca di concetti nelle note cliniche.
+- RAG: domande sul contenuto delle note cliniche.
 - Rifiuto: richieste non supportate o non autorizzate.
 
 Nel percorso SQL, il modello genera un piano JSON
 validato mediante Pydantic. Il piano viene convertito
 in una query SQL parametrizzata ed eseguita su SQLite.
 
-Nel percorso RAG, la ricerca combina BM25 e BGE-M3
-mediante Reciprocal Rank Fusion. Le evidenze recuperate
-vengono aggregate prima della generazione della risposta.
+Nel percorso RAG, le note sono salvate in un database
+vettoriale ChromaDB con embedding BGE-M3 e i dati codificati
+della visita come metadati. Il modello prepara un piano
+di ricerca (testo da cercare e filtri), la ricerca combina
+ChromaDB e BM25 mediante Reciprocal Rank Fusion e Qwen3
+legge le note recuperate, rispondendo con citazioni [1], [2]…
 
 ## Domande supportate
 
@@ -53,14 +56,28 @@ e la colonna sul fumo.
 
 ### Note cliniche (RAG)
 
-Il percorso RAG risponde a domande su uno dei 23 concetti
-del vocabolario controllato (per esempio dispnea, edemi,
-dolore toracico, ecg, dieta) e riporta gli altri concetti
-che compaiono nelle stesse note.
+Il percorso RAG risponde a domande su ciò che i medici
+scrivono nelle note: sintomi riferiti, esami richiesti,
+decisioni e motivazioni terapeutiche. La domanda può
+restringere il gruppo con le colonne codificate (diagnosi,
+classi di farmaci, cambio di terapia), il sesso o un anno.
 
-Le note non vengono mostrate né riassunte: la risposta
-elenca soltanto concetti presenti nelle note recuperate
-di almeno 10 pazienti distinti.
+Il processo è il seguente:
+
+1. Qwen3 trasforma la domanda in un piano di ricerca:
+   cosa cercare nel testo e quali filtri applicare.
+2. Se il gruppo filtrato ha meno di 10 pazienti distinti,
+   la richiesta viene rifiutata senza recuperare note.
+3. La ricerca ibrida (ChromaDB + BM25, fusi con RRF)
+   restituisce le 8 note più pertinenti, al massimo una
+   per paziente. Le sigle della domanda vengono espanse
+   (per esempio "DM2" → "diabete mellito tipo 2").
+4. Qwen3 riceve le note numerate, senza identificativi,
+   e risponde citandole. Il codice verifica che ogni
+   citazione corrisponda a una nota fornita.
+5. Sotto la risposta compare il pannello "Fonti" con gli
+   estratti delle note citate: sesso, età, mese della
+   visita e testo con le date ridotte al mese.
 
 ### Messaggi di risposta
 
@@ -68,8 +85,9 @@ di almeno 10 pazienti distinti.
 |---|---|
 | Non sono disponibili informazioni sufficienti per rispondere. | Domanda rifiutata dall'agente o non traducibile in un piano SQL supportato. |
 | Non posso fornire un risultato per questa richiesta. | Risultato nascosto dalla soglia di 10 pazienti distinti. |
-| Non sono disponibili evidenze sufficienti. | Concetto RAG presente nelle note di meno di 10 pazienti tra quelli recuperati. |
-| Impossibile elaborare la richiesta. | Errore tecnico (Ollama non raggiungibile, risposta del modello non valida, database mancante). |
+| Non sono disponibili evidenze sufficienti. | Le note recuperate non permettono di rispondere alla domanda. |
+| Impossibile elaborare la richiesta. | Errore tecnico (Ollama non raggiungibile, risposta del modello non valida o senza citazioni corrette, database mancante). |
+| L'indice delle note cliniche non è ancora stato costruito. | Manca il database vettoriale: vedere "Preparazione del dataset". |
 
 ## Requisiti
 
@@ -78,6 +96,7 @@ di almeno 10 pazienti distinti.
 - Dataset WINCARE fornito per il progetto
 - Modello Qwen3 4B Instruct
 - Modello BAAI/bge-m3
+- ChromaDB (database vettoriale locale)
 
 Gli esperimenti sono stati eseguiti su Windows 11,
 utilizzando la CPU per il modello di embedding.
@@ -121,7 +140,8 @@ Scaricare il modello di embedding:
 I download iniziali richiedono una connessione Internet.
 Durante l'interrogazione dei dati vengono utilizzati
 esclusivamente i modelli locali: l'indice RAG carica
-BGE-M3 soltanto dalla cache locale.
+BGE-M3 soltanto dalla cache locale e ChromaDB viene
+aperto con la telemetria disattivata.
 
 ## Preparazione del dataset
 
@@ -137,7 +157,17 @@ Generare il database SQLite:
 .\.venv\Scripts\python.exe -c "from atlas.dataset import crea_database; print(crea_database())"
 ```
 
-Il dataset e il database devono rimanere locali
+Costruire il database vettoriale delle note (una volta sola;
+con la sola CPU può richiedere diversi minuti):
+
+```powershell
+.\.venv\Scripts\python.exe -m atlas.rag.indice
+```
+
+L'indice viene salvato in data/indice_note e va ricostruito
+solo se cambia il dataset.
+
+Il dataset, il database e l'indice devono rimanere locali
 e non devono essere pubblicati nel repository.
 La cartella data è esclusa tramite .gitignore.
 
@@ -157,10 +187,9 @@ Il file .streamlit/config.toml limita il server
 all'indirizzo locale 127.0.0.1.
 
 La prima richiesta RAG di ogni sessione del browser
-comporta la costruzione dell'indice. Le richieste
-successive della stessa sessione riutilizzano l'indice
-mantenuto in memoria; ricaricando la pagina l'indice
-viene ricostruito.
+apre il database vettoriale dal disco e carica BGE-M3;
+le richieste successive della stessa sessione li
+riutilizzano.
 
 ## Esempi di domande
 
@@ -168,7 +197,9 @@ viene ricostruito.
 - Quanti pazienti sono stati visitati nel 2020?
 - Qual è la pressione sistolica media nelle visite con diabete?
 - Quanti pazienti diabetici ci sono per sesso?
-- Quali concetti ricorrono nelle note che menzionano il dolore toracico?
+- Come viene descritta la dispnea nelle note dei pazienti diabetici?
+- Quali esami vengono richiesti ai pazienti con dolore toracico?
+- Cosa scrivono i medici quando cambiano la terapia?
 
 ## Struttura del progetto
 
@@ -193,11 +224,11 @@ ChatBot/
 │   │   ├── text_to_sql.py # traduzione domanda → piano SQL
 │   │   └── query.py       # piano SQL, compilatore, sola lettura
 │   └── rag/               # percorso RAG sulle note
-│       ├── config.py      # parametri del retrieval
-│       ├── note.py        # vocabolario controllato delle note
-│       ├── note_index.py  # indice BM25 + BGE-M3 con RRF
-│       ├── note_search.py # aggregazione delle evidenze
-│       └── note_chat.py   # risposta RAG vincolata
+│       ├── config.py      # parametri del retrieval e percorso dell'indice
+│       ├── documenti.py   # visite → documenti: nota mascherata + metadati
+│       ├── indice.py      # database vettoriale ChromaDB, BM25 e RRF
+│       ├── sigle.py       # espansione delle sigle nella domanda
+│       └── risposta.py    # piano di ricerca, risposta con citazioni
 ├── valutazione/           # non usata dall'app
 │   ├── benchmark.py       # 60 domande SQL e 15 non risolvibili
 │   ├── eval.py            # valutazione Text-to-SQL
@@ -216,13 +247,16 @@ Il sistema implementa:
 
 - accesso al database in sola lettura;
 - operazioni SQL limitate e parametrizzate;
-- restituzione di risultati aggregati;
-- soglia minima di 10 pazienti distinti;
-- vocabolario clinico controllato per le note;
-- elaborazione locale tramite Ollama.
+- risultati SQL soltanto aggregati;
+- soglia minima di 10 pazienti distinti, anche sul
+  gruppo filtrato del percorso RAG;
+- note con date ridotte al mese ed email e codici
+  numerici lunghi rimossi;
+- elaborazione locale tramite Ollama e ChromaDB.
 
-Le note originali e gli identificativi dei pazienti
-non vengono trasmessi al modello generativo.
+Gli identificativi dei pazienti e delle visite non
+vengono trasmessi al modello generativo né mostrati
+nelle fonti.
 
 ## Valutazione
 
@@ -251,8 +285,12 @@ Separazione e valutazione per paziente:
 .\.venv\Scripts\python.exe -m valutazione.eval_rag --split
 ```
 
-Gli script salvano i risultati in data/risultati_benchmark.json
-e data/risultati_split.json.
+Gli script salvano i risultati in data/risultati_benchmark.json,
+data/risultati_split.json e data/risultati_rag.json.
+
+La valutazione RAG confronta ricerca semantica, lessicale e
+ibrida su 15 ricerche di prova, con Precision@8, Precision@20
+e MRR; una nota è pertinente se contiene il termine cercato.
 
 Test automatici (dati sintetici, non richiedono
 il dataset né Ollama):
@@ -278,7 +316,10 @@ Ambiente sperimentale:
 - RRF k: 60
 - Peso semantico: 0,8
 - Peso lessicale: 0,2
-- Top-k RAG: 50 pazienti distinti
+- Candidati per retriever: 100
+- Note passate al modello: 8, una per paziente
+- Contesto Qwen3 per la risposta RAG: 8192 token
+- ChromaDB: 1.5.9, distanza coseno
 
 Le revisioni dei modelli sopra indicate corrispondono
 a quelle utilizzate negli esperimenti. I comandi di
@@ -296,16 +337,17 @@ il dataset non contiene l'informazione richiesta sia
 quando l'informazione è presente ma l'operazione non
 è supportata dal sistema.
 
-La rappresentazione delle note mediante vocabolario
-controllato comporta una perdita di contesto semantico:
-le negazioni non vengono distinte, per cui
-"nega dolore toracico" conta come menzione
-di dolore toracico. Le risposte RAG descrivono
-menzioni testuali e non diagnosi cliniche confermate.
+Le risposte RAG descrivono quanto scritto nelle 8 note
+recuperate, non l'intero archivio: non sono stime di
+frequenza né diagnosi cliniche confermate.
 
-Le co-occorrenze RAG sono calcolate sui 50 pazienti
-recuperati, non su tutte le note che contengono
-il concetto.
+L'interpretazione di negazioni, sigle e riferimenti a
+familiari è affidata al modello generativo e può essere
+errata; le fonti mostrate permettono di verificarla.
+
+Il mascheramento delle note è basato su regole e non
+garantisce la rimozione di ogni dato identificativo
+eventualmente presente nel testo libero.
 
 La soglia minima vale per ogni singola risposta: non
 impedisce di ricavare gruppi più piccoli confrontando
