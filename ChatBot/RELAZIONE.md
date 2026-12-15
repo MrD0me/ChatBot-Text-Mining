@@ -114,14 +114,14 @@ flowchart TD
     B --> C[Text-to-SQL]
     B --> D[Piano di ricerca]
     B --> E[Rifiuto]
-    C --> F[SQLite]
-    F --> I[Guardrail SQL]
+    C --> I[Controllo della query e soglia]
+    I --> F[SQLite in sola lettura]
     D --> L[Soglia sul gruppo filtrato]
     L --> G[ChromaDB + BM25]
     G --> H[Fusione RRF]
     H --> J[Qwen3 con note numerate]
     J --> M[Verifica citazioni]
-    I --> K[Risposta]
+    F --> K[Risposta]
     M --> K
     E --> K
 ```
@@ -156,74 +156,124 @@ dispone di accesso diretto al database.
 
 ## 5. Text-to-SQL
 
-Il modello linguistico traduce la domanda in un piano
-strutturato, anziché generare direttamente codice SQL
-arbitrario.
+Il modello linguistico traduce la domanda direttamente
+in una query SQL sulla tabella visite. Prima di essere
+eseguita, la query viene controllata in Python: se non
+rispetta le regole non viene eseguita, altrimenti le
+viene aggiunta la soglia di 10 pazienti distinti.
 
-Il piano specifica:
-
-- operazione di aggregazione;
-- eventuale colonna numerica;
-- filtri binari;
-- eventuale anno;
-- eventuale raggruppamento.
-
-Le operazioni supportate sono:
-
-- COUNT(DISTINCT id_paziente);
-- COUNT(*);
-- AVG.
-
-Sono inoltre disponibili filtri clinici e temporali,
-combinazioni di condizioni mediante AND e raggruppamenti
-per anno o sesso.
+```mermaid
+flowchart LR
+    A[Domanda] --> B[Qwen3: query SQL]
+    B --> C[Controllo sqlglot]
+    C -- regola violata --> R[Rifiuto]
+    C --> D[SQLite in sola lettura]
+    D --> E[Risposta formattata da Python]
+```
 
 ### 5.1 Generazione della query
 
-Il piano prodotto dal modello viene validato e
-convertito in una query parametrizzata mediante
-un compilatore implementato in Python.
+Il prompt contiene la descrizione delle colonne della
+tabella (modulo schema.py), le regole di scrittura e
+quattro esempi, diversi dalle domande del benchmark.
+Le regole indicano, tra l'altro, che "quanti pazienti"
+corrisponde a COUNT(DISTINCT id_paziente), "quante
+visite" a COUNT(*) e che l'anno si ricava con
+substr(data_visita, 1, 4).
 
-Ad esempio, la domanda:
+Il modello restituisce un JSON validato con Pydantic,
+con la query e una breve etichetta in italiano:
 
-"Quanti pazienti sono ipertesi?"
-
-viene tradotta nella query:
-
-```sql
-SELECT COUNT(DISTINCT id_paziente)
-FROM visite
-WHERE ipertensione = ?
-HAVING COUNT(DISTINCT id_paziente) >= ?
+```json
+{"sql": "SELECT COUNT(DISTINCT id_paziente) AS pazienti FROM visite WHERE ipertensione = 1",
+ "descrizione": "Pazienti con ipertensione registrata"}
 ```
 
-con parametri 1 e 10.
+Se la domanda richiede informazioni assenti dalla
+tabella, la query è null e ATLAS risponde con un rifiuto.
 
-Il risultato viene calcolato da SQLite e formattato
-direttamente da Python.
+### 5.2 Controllo della query
+
+La query viene letta con la libreria sqlglot, che la
+trasforma in un albero sintattico: il controllo lavora
+sulla struttura della query e non sul testo.
+
+La query viene respinta se:
+
+- non è una sola istruzione SELECT;
+- usa tabelle diverse da visite, join, sottoquery,
+  CTE o funzioni finestra;
+- usa funzioni diverse da aggregati (COUNT, AVG, SUM,
+  MIN, MAX) e poche funzioni di calcolo (SUBSTR, ROUND,
+  CAST, ABS, COALESCE, NULLIF, CASE);
+- usa colonne non presenti nello schema;
+- usa id_paziente fuori da COUNT;
+- restituisce colonne non aggregate che non sono
+  nel GROUP BY.
+
+Una query accettata viene modificata prima
+dell'esecuzione:
+
+- all'HAVING si aggiunge
+  COUNT(DISTINCT id_paziente) >= 10;
+- per ogni aggregato su una colonna si aggiunge la
+  condizione che almeno 10 pazienti abbiano quel valore
+  registrato;
+- per ogni chiave del GROUP BY si aggiunge al WHERE
+  la condizione che la chiave non sia NULL.
+
+Ad esempio, la query del modello:
+
+```sql
+SELECT sesso, AVG(bmi) AS bmi_medio
+FROM visite WHERE diabete = 1 GROUP BY sesso
+```
+
+viene eseguita come:
+
+```sql
+SELECT sesso, AVG(bmi) AS bmi_medio
+FROM visite WHERE diabete = 1 AND NOT sesso IS NULL
+GROUP BY sesso
+HAVING COUNT(DISTINCT id_paziente) >= 10
+   AND COUNT(DISTINCT CASE WHEN bmi IS NOT NULL
+                      THEN id_paziente END) >= 10
+```
+
+### 5.3 Risposta
+
+Il risultato calcolato da SQLite non viene inviato al
+modello. Python compone la risposta con l'etichetta
+del modello e i valori del database, arrotondati a
+due decimali:
+
+```text
+Pazienti con ipertensione registrata: 2069.
+```
+
+Per i raggruppamenti viene mostrata una riga per
+gruppo, con la precisazione che sono riportati soltanto
+i gruppi con almeno 10 pazienti.
 
 Il modello linguistico non genera il valore numerico
 della risposta.
 
-### 5.2 Gestione temporale
+### 5.4 Prima versione: piano JSON
 
-Gli anni esplicitamente indicati in alcune formulazioni
-delle domande vengono estratti mediante espressioni
-regolari.
+Nella prima versione il modello non scriveva SQL, ma
+compilava un piano JSON con cinque campi a valori fissi:
+operazione (conteggio pazienti, conteggio visite, media),
+colonna numerica, filtri binari, un anno e un
+raggruppamento per anno o sesso. Un compilatore Python
+traduceva il piano in una query parametrizzata.
 
-L'anno viene riconosciuto quando compare alla fine
-della domanda, preceduto da "nel", "nell'anno",
-"durante il" o "per l'anno", oppure all'inizio
-nella forma "Nel 2016, ...".
-
-Questo controllo deterministico riduce il rischio
-che il modello ometta il filtro temporale.
-Se il modello propone un anno diverso da quello
-estratto, il piano viene scartato.
-
-Gli intervalli temporali, le domande con più anni,
-i confronti ("prima", "dopo", "rispetto") e le
-formulazioni non riconosciute non sono supportati.
+La sicurezza era garantita per costruzione, ma ogni
+domanda fuori dai cinque campi veniva rifiutata: soglie
+sui valori numerici, percentuali, filtri per sesso,
+intervalli di anni, minimi e massimi. La versione
+attuale supera questi limiti spostando la sicurezza
+nel controllo della query; il confronto sperimentale
+tra le due versioni è riportato nella sezione 8.6.
 
 ## 6. Retrieval-Augmented Generation
 
@@ -269,8 +319,11 @@ con Pydantic, che contiene:
 - i filtri sulle colonne codificate;
 - l'eventuale sesso.
 
-L'anno viene estratto in modo deterministico con le
-stesse regole del percorso SQL.
+L'anno viene estratto in modo deterministico con
+un'espressione regolare: è ammesso un solo anno esplicito
+("nel 2015"), mentre intervalli e confronti tra anni
+portano a un rifiuto. Il percorso SQL, invece, gestisce
+gli anni direttamente nella query.
 
 Durante lo sviluppo il modello ha talvolta proposto
 filtri non richiesti, anche in conflitto tra loro.
@@ -372,18 +425,23 @@ del modello.
 Il database viene aperto in modalità di sola lettura
 con l'opzione mode=ro e il parametro query_only.
 
-Le query vengono costruite utilizzando:
+Ogni query scritta dal modello viene controllata
+prima dell'esecuzione (sezione 5.2):
 
-- operazioni di aggregazione autorizzate;
-- colonne appartenenti a liste consentite;
-- parametri SQL;
-- una soglia minima di 10 pazienti distinti.
+- una sola SELECT sulla tabella visite;
+- soltanto funzioni e colonne ammesse;
+- soltanto risultati aggregati;
+- id_paziente utilizzabile solo all'interno di COUNT;
+- una soglia minima di 10 pazienti distinti, aggiunta
+  dal codice a ogni query.
 
-Per le medie, la soglia considera esclusivamente
-i pazienti associati a valori non mancanti.
+Per medie, minimi, massimi e somme, la soglia considera
+esclusivamente i pazienti associati a valori non mancanti.
 
 La protezione è implementata nel codice e non viene
-affidata unicamente alle istruzioni del modello.
+affidata alle istruzioni del modello: anche una query
+sfuggita al controllo non potrebbe modificare i dati,
+perché il database è aperto in sola lettura.
 
 La soglia si applica a ogni singola risposta.
 Una versione precedente del sistema includeva anche
@@ -425,15 +483,16 @@ esclusi dal repository mediante .gitignore.
 
 ## 8. Valutazione Text-to-SQL
 
-Il benchmark comprende 75 domande:
+Il benchmark comprende 87 domande:
 
 | Categoria | Numero |
 |---|---:|
 | Facile | 20 |
 | Medio | 20 |
 | Difficile | 20 |
+| Estese | 12 |
 | Non risolvibili | 15 |
-| Totale | 75 |
+| Totale | 87 |
 
 Le domande facili riguardano prevalentemente
 conteggi e medie.
@@ -444,8 +503,16 @@ clinici, temporali e raggruppamenti.
 Le domande difficili combinano più condizioni,
 aggregazioni e raggruppamenti.
 
-Per ciascuna delle 60 domande SQL è stata definita
-una query di riferimento indipendente dal compilatore.
+Le 12 domande estese, aggiunte con il passaggio alla
+query generata dal modello, riguardano operazioni che
+la prima versione non supportava: soglie sui valori
+numerici, filtri per sesso, intervalli di anni,
+condizioni in OR, massimi e percentuali. Le loro query
+di riferimento sono state scritte prima di osservare
+le risposte del modello.
+
+Per ciascuna delle 72 domande SQL è stata definita
+una query di riferimento indipendente dal sistema.
 
 Le 15 domande non risolvibili richiedono informazioni
 assenti dal dataset, come reddito, gruppo sanguigno,
@@ -453,7 +520,8 @@ vitamina D, TSH o durata delle visite.
 
 Una domanda non risolvibile è considerata gestita
 correttamente quando l'agente la rifiuta oppure quando,
-instradata verso SQL, non produce alcun piano.
+instradata verso SQL, il modello non produce alcuna
+query o la query viene respinta dal controllo.
 
 ### 8.1 Metriche
 
@@ -477,6 +545,10 @@ corretto, il tasso di rifiuto delle domande non
 risolvibili e i tempi di elaborazione.
 
 ### 8.2 Valutazione iniziale
+
+Le sezioni 8.2-8.5 riguardano la prima versione del
+sistema, basata sul piano JSON (sezione 5.4), e le
+60 domande dei tre livelli.
 
 | Livello | Risposte corrette | Accuracy |
 |---|---:|---:|
@@ -516,10 +588,10 @@ pressione diastolica e tre corrispondevano a risultati
 tradotti correttamente ma bloccati dal controllo
 delle coorti.
 
-### 8.5 Valutazione della versione finale
+### 8.5 Versione con piano JSON senza controllo delle coorti
 
-La versione finale, senza il controllo delle coorti,
-è stata valutata nuovamente sull'intero benchmark.
+La versione con piano JSON, senza il controllo delle
+coorti, è stata valutata nuovamente sulle 60 domande.
 
 | Livello | Risposte corrette | Accuracy |
 |---|---:|---:|
@@ -528,14 +600,15 @@ La versione finale, senza il controllo delle coorti,
 | Difficile | 19/20 | 95,0% |
 | Totale | 59/60 | 98,3% |
 
-Dopo l'introduzione del database vettoriale le istruzioni
-dell'agente sono state modificate (nuova descrizione del
-percorso RAG, rifiuto esplicito delle richieste su un
-singolo paziente) ed è cambiato l'ambiente di esecuzione
-(sezione 12). Il benchmark è stato quindi ripetuto per
-verificare l'assenza di regressioni.
+Dopo l'introduzione del database vettoriale, ancora con
+il piano JSON, le istruzioni dell'agente sono state
+modificate (nuova descrizione del percorso RAG, rifiuto
+esplicito delle richieste su un singolo paziente) ed è
+cambiato l'ambiente di esecuzione (sezione 12). Il
+benchmark è stato quindi ripetuto per verificare
+l'assenza di regressioni.
 
-| Metrica | Iniziale | Ottimizzata | Finale | Con RAG vettoriale |
+| Metrica | Iniziale | Ottimizzata | Piano JSON | Piano JSON e RAG vettoriale |
 |---|---:|---:|---:|---:|
 | Execution accuracy | 76,7% | 91,7% | 98,3% | 100,0% |
 | Routing SQL | 91,7% | 100,0% | 98,3% | 100,0% |
@@ -544,8 +617,8 @@ verificare l'assenza di regressioni.
 | Tempo medio rifiuto | 1,94 s | 1,88 s | 1,15 s | 0,27 s |
 | Errori tecnici | 0 | 0 | 0 | 0 |
 
-Nella versione finale le tre interrogazioni prima
-bloccate ricevevano una risposta corretta e l'unico
+Nella versione con piano JSON le tre interrogazioni
+prima bloccate ricevevano una risposta corretta e l'unico
 insuccesso riguardava una domanda con raggruppamento
 per sesso e filtro temporale, instradata erroneamente
 verso il rifiuto. Nell'ultima esecuzione anche questa
@@ -563,6 +636,52 @@ Le valutazioni successive alla prima sono state
 effettuate sullo stesso benchmark utilizzato per
 l'analisi degli errori e non costituiscono pertanto
 una verifica indipendente.
+
+### 8.6 Valutazione della versione finale
+
+La versione finale, con la query scritta dal modello,
+è stata valutata sull'intero benchmark, comprese le
+12 domande estese.
+
+| Livello | Risposte corrette | Accuracy |
+|---|---:|---:|
+| Facile | 20/20 | 100,0% |
+| Medio | 20/20 | 100,0% |
+| Difficile | 20/20 | 100,0% |
+| Estese | 12/12 | 100,0% |
+| Totale | 72/72 | 100,0% |
+
+| Metrica | Piano JSON | Query del modello |
+|---|---:|---:|
+| Execution accuracy (60 domande) | 59/60 (98,3%) | 60/60 (100,0%) |
+| Execution accuracy (12 estese) | non supportate | 12/12 (100,0%) |
+| Routing SQL | 98,3% | 100,0% |
+| Rifiuti corretti | 15/15 | 15/15 |
+| Tempo medio SQL | 2,40 s | 1,58 s |
+| Tempo medio rifiuto | 1,15 s | 0,34 s |
+| Errori tecnici | 0 | 0 |
+
+Il primo giro di valutazione della nuova versione aveva
+dato 54/60: tutti e sei gli errori erano dovuti
+all'agente, che rifiutava domande valide perché il suo
+prompt chiedeva di rifiutare le "operazioni non
+supportate". Le domande arrivate al percorso SQL erano
+già tutte corrette. Corretta quella riga del prompt,
+l'instradamento è risultato corretto per tutte le
+72 domande.
+
+Anche questa correzione è stata fatta dopo aver
+osservato gli errori sullo stesso benchmark. Le 12
+domande estese sono state scritte dopo la correzione,
+con le query di riferimento definite prima di
+osservare le risposte del modello.
+
+Le misure di questa sezione e della sezione 10.1
+sulla query del modello sono state ottenute prima
+dell'integrazione con il RAG vettoriale, con la
+descrizione precedente del percorso RAG nelle
+istruzioni dell'agente: il benchmark va ripetuto
+sulla versione integrata.
 
 ## 9. Valutazione RAG
 
@@ -693,24 +812,25 @@ non può essere considerato completamente indipendente.
 
 ### 10.1 Text-to-SQL sul sottoinsieme di test
 
-Sul sottoinsieme di test, 56 delle 60 query
+Sul sottoinsieme di test, 68 delle 72 query
 di riferimento restituiscono risultati dopo
 l'applicazione della soglia minima.
 
 Le altre quattro vengono valutate separatamente
 in termini di mancata divulgazione.
 
-| Livello | Versione finale | Con RAG vettoriale |
-|---|---:|---:|
-| Facile | 19/20 (95,0%) | 20/20 (100,0%) |
-| Medio | 19/19 (100,0%) | 19/19 (100,0%) |
-| Difficile | 16/17 (94,1%) | 17/17 (100,0%) |
-| Totale | 54/56 (96,4%) | 56/56 (100,0%) |
-| Mancata divulgazione corretta | 4/4 | 4/4 |
-| Tempo medio | 2,52 s | 1,48 s |
+| Livello | Piano JSON | Piano JSON e RAG vettoriale | Query del modello |
+|---|---:|---:|---:|
+| Facile | 19/20 (95,0%) | 20/20 (100,0%) | 20/20 (100,0%) |
+| Medio | 19/19 (100,0%) | 19/19 (100,0%) | 19/19 (100,0%) |
+| Difficile | 16/17 (94,1%) | 17/17 (100,0%) | 17/17 (100,0%) |
+| Estese | non supportate | non supportate | 12/12 (100,0%) |
+| Totale | 54/56 (96,4%) | 56/56 (100,0%) | 68/68 (100,0%) |
+| Mancata divulgazione corretta | 4/4 | 4/4 | 4/4 |
+| Tempo medio | 2,52 s | 1,48 s | 1,49 s |
 
-Con il controllo delle coorti attivo, l'execution
-accuracy sullo stesso sottoinsieme era pari a 50/56
+Con il controllo delle coorti attivo, la versione con
+piano JSON otteneva sullo stesso sottoinsieme 50/56
 (89,3%).
 
 ### 10.2 RAG sul sottoinsieme di test
@@ -751,15 +871,20 @@ il database vettoriale viene aperto dal disco e il
 modello di embedding viene caricato; entrambi vengono
 riutilizzati per le richieste successive.
 
-La versione finale contiene 39 test automatici
+Per ogni risposta SQL è possibile mostrare anche la
+query eseguita, attivando l'interruttore "Mostra la
+query SQL sotto le risposte" nella finestra "?";
+l'interruttore è spento di default.
+
+La versione finale contiene 55 test automatici
 realizzati mediante pytest.
 
 | Componente | Test superati |
 |---|---:|
 | Comunicazione e validazione Ollama | 6/6 |
 | RAG: documenti, indice, filtri, citazioni, assistente | 24/24 |
-| Interrogazioni SQL | 9/9 |
-| Totale | 39/39 |
+| Controllo ed esecuzione delle query SQL | 25/25 |
+| Totale | 55/55 |
 
 I test utilizzano dati sintetici e componenti simulati
 (embedding deterministici al posto di BGE-M3 e risposte
@@ -789,6 +914,7 @@ RTX 4060 Laptop per la costruzione dell'indice.
 | NumPy | 2.5.5 |
 | rank-bm25 | 0.2.2 |
 | Pydantic | 2.14.4 |
+| sqlglot | 30.40.0 |
 | Streamlit | 1.67.0 |
 | Pytest | 9.2.0 |
 
@@ -829,18 +955,18 @@ risorse disponibili durante l'esecuzione.
 
 Il sistema presenta alcuni limiti.
 
-Il Text-to-SQL supporta un insieme circoscritto
-di interrogazioni. Operazioni SQL più complesse,
-confronti temporali e interrogazioni longitudinali
-non sono attualmente implementati. Non sono inoltre
-supportati percentuali, soglie sui valori numerici,
-fasce d'età, filtri per sesso e la colonna sul fumo.
+Il Text-to-SQL opera su una sola tabella e soltanto
+con risultati aggregati: sottoquery, join e
+interrogazioni longitudinali (per esempio l'andamento
+di un valore nelle visite successive dello stesso
+paziente) non sono ammessi.
 
-Lo stesso messaggio di rifiuto viene usato sia quando
-il dataset non contiene l'informazione richiesta sia
-quando l'informazione è presente ma l'operazione non
-è supportata dal sistema. Le 15 domande non risolvibili
-del benchmark appartengono soltanto al primo caso.
+La sicurezza del percorso SQL dipende dalla completezza
+delle regole del controllo, non più dalla struttura
+chiusa del piano. Il modello può inoltre scrivere una
+query valida ma con un significato diverso da quello
+della domanda, per esempio contare le visite invece
+dei pazienti.
 
 Le risposte RAG descrivono quanto scritto nelle 8 note
 recuperate, non l'intero archivio: non sono stime di
@@ -897,13 +1023,19 @@ italiana del dataset WINCARE mediante l'integrazione
 di un agente locale, Text-to-SQL e ricerca ibrida RAG.
 
 L'architettura separa l'interpretazione linguistica
-dall'esecuzione delle interrogazioni e applica
-controlli deterministici alla divulgazione dei risultati.
+dall'esecuzione delle interrogazioni: il modello scrive
+la query, ma il codice la controlla, le aggiunge la
+soglia di privacy e calcola i risultati su un database
+in sola lettura.
 
 La valutazione finale sul dataset completo raggiunge
-un'execution accuracy del 100% (60/60; 98,3% nella
-versione precedente al database vettoriale), con il
+un'execution accuracy del 100% sulle 72 domande SQL,
+comprese 12 domande su operazioni che la prima versione
+basata su un piano JSON non supportava, con il
 riconoscimento corretto delle 15 domande non risolvibili.
+Il benchmark resta però limitato alle domande che
+contiene e la correzione dell'agente è stata fatta
+osservando gli errori sullo stesso benchmark.
 
 Il percorso RAG utilizza un database vettoriale
 ChromaDB con embedding BGE-M3 e ricerca ibrida con

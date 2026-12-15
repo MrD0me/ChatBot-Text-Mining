@@ -15,8 +15,12 @@ from atlas.agent import instrada
 from atlas.dataset import CARTELLA_DATA, carica_csv, prepara_visite
 from atlas.llm import OllamaLLM
 from valutazione.split import SEED, dividi_per_paziente
-from atlas.sql.query import apri_database, esegui_piano
-from atlas.sql.text_to_sql import genera_piano
+from atlas.sql.query import (
+    QueryNonConsentita,
+    apri_database,
+    esegui_query
+)
+from atlas.sql.text_to_sql import genera_query
 
 
 def valuta(domanda, livello, atteso, percorso, llm):
@@ -39,18 +43,16 @@ def valuta(domanda, livello, atteso, percorso, llm):
             record["corretta"] = not atteso
 
         elif scelta.percorso == "sql":
-            piano = genera_piano(domanda, llm)
+            generata = genera_query(domanda, llm)
+            righe = []
 
-            risultato = None if piano is None else esegui_piano(
-                piano,
-                percorso
-            )
+            if generata is not None:
+                record["sql"] = generata.sql
 
-            righe = (
-                [] if risultato is None
-                else risultato if isinstance(risultato, list)
-                else [(risultato,)]
-            )
+                try:
+                    righe = esegui_query(generata.sql, percorso).righe
+                except QueryNonConsentita:
+                    righe = []
 
             record["corretta"] = equivalenti(atteso, righe)
 
@@ -115,7 +117,7 @@ def main():
 
     riepilogo("Execution accuracy", valutabili)
 
-    for livello in ("facile", "medio", "difficile"):
+    for livello in ("facile", "medio", "difficile", "esteso"):
         casi = [
             r for r in valutabili
             if r["livello"] == livello

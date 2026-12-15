@@ -1,5 +1,5 @@
 
-"""Valutazione delle 75 domande del benchmark WINCARE."""
+"""Valutazione delle 87 domande del benchmark WINCARE."""
 
 import json
 from contextlib import closing
@@ -11,15 +11,24 @@ from valutazione.benchmark import DOMANDE_SQL, NON_RISOLVIBILI
 from atlas.agent import instrada
 from atlas.dataset import CARTELLA_DATA
 from atlas.llm import OllamaLLM
-from atlas.sql.query import apri_database, esegui_piano
-from atlas.sql.text_to_sql import genera_piano
+from atlas.sql.query import (
+    QueryNonConsentita,
+    apri_database,
+    esegui_query
+)
+from atlas.sql.text_to_sql import genera_query
+
+
+def _ordina(righe):
+    return sorted(righe, key=lambda r: tuple(str(v) for v in r))
 
 
 def equivalenti(atteso, ottenuto):
+    """Stesse righe e stessi valori; l'ordine delle righe non conta."""
     if len(atteso) != len(ottenuto):
         return False
 
-    for a, b in zip(atteso, ottenuto):
+    for a, b in zip(_ordina(atteso), _ordina(ottenuto)):
         if len(a) != len(b):
             return False
 
@@ -36,10 +45,25 @@ def equivalenti(atteso, ottenuto):
                 ):
                     return False
 
-            elif x != y:
+            elif str(x) != str(y):  # l'anno può essere '2013' o 2013
                 return False
 
     return True
+
+
+def query_rifiutata(domanda, llm):
+    """Rifiuto esplicito: nessuna query, oppure query respinta dal controllo."""
+    generata = genera_query(domanda, llm)
+
+    if generata is None:
+        return True
+
+    try:
+        esegui_query(generata.sql)
+    except QueryNonConsentita:
+        return True
+
+    return False
 
 
 def valuta_domanda(domanda, livello, llm, atteso=None):
@@ -61,7 +85,7 @@ def valuta_domanda(domanda, livello, llm, atteso=None):
             rifiutata = scelta.percorso == "rifiuto"
 
             if scelta.percorso == "sql":
-                rifiutata = genera_piano(domanda, llm) is None
+                rifiutata = query_rifiutata(domanda, llm)
 
             record["corretta"] = rifiutata
 
@@ -74,28 +98,30 @@ def valuta_domanda(domanda, livello, llm, atteso=None):
             record["esito"] = "Instradamento errato"
 
         else:
-            piano = genera_piano(domanda, llm)
+            generata = genera_query(domanda, llm)
 
-            if piano is None:
-                record["esito"] = "Piano assente"
+            if generata is None:
+                record["esito"] = "Query assente"
 
             else:
-                risultato = esegui_piano(piano)
+                record["sql"] = generata.sql
 
-                if risultato is None or risultato == []:
+                try:
+                    risultato = esegui_query(generata.sql)
+                except QueryNonConsentita:
+                    risultato = None
+
+                if risultato is None:
+                    record["esito"] = "Query respinta dal controllo"
+
+                elif not risultato.righe:
                     record["esito"] = (
                         "Nessun risultato divulgabile"
                     )
 
                 else:
-                    righe = (
-                        risultato
-                        if isinstance(risultato, list)
-                        else [(risultato,)]
-                    )
-
                     record["corretta"] = equivalenti(
-                        atteso, righe
+                        atteso, risultato.righe
                     )
 
                     record["esito"] = (
@@ -186,7 +212,7 @@ def main():
 
     riepilogo("Execution accuracy", sql)
 
-    for livello in ("facile", "medio", "difficile"):
+    for livello in ("facile", "medio", "difficile", "esteso"):
         riepilogo(
             livello,
             [r for r in sql if r["livello"] == livello]

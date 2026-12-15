@@ -13,9 +13,11 @@ le domande verso tre percorsi:
 - RAG: domande sul contenuto delle note cliniche.
 - Rifiuto: richieste non supportate o non autorizzate.
 
-Nel percorso SQL, il modello genera un piano JSON
-validato mediante Pydantic. Il piano viene convertito
-in una query SQL parametrizzata ed eseguita su SQLite.
+Nel percorso SQL, il modello scrive una query SQL.
+Prima dell'esecuzione, Python la controlla con sqlglot
+(solo risultati aggregati sulla tabella visite) e le
+aggiunge la soglia di 10 pazienti; la query viene poi
+eseguita su SQLite in sola lettura.
 
 Nel percorso RAG, le note sono salvate in un database
 vettoriale ChromaDB con embedding BGE-M3 e i dati codificati
@@ -28,31 +30,25 @@ legge le note recuperate, rispondendo con citazioni [1], [2]…
 
 ### Dati strutturati (SQL)
 
-Il piano SQL ammette tre operazioni:
+Il modello traduce la domanda in una query SQL sulla
+tabella visite. Sono ammesse:
 
-- numero di pazienti distinti;
-- numero di visite;
-- media di una colonna numerica (età alla visita,
-  pressione, frequenza cardiaca, peso, altezza, BMI,
-  esami del sangue, frazione di eiezione, IMT carotideo,
-  numero di classi di farmaci).
+- conteggi di pazienti distinti e di visite;
+- medie, minimi, massimi, somme e percentuali sulle
+  colonne numeriche (età alla visita, pressione, frequenza
+  cardiaca, peso, altezza, BMI, esami del sangue, frazione
+  di eiezione, IMT carotideo, numero di classi di farmaci);
+- filtri su diagnosi, classi di farmaci e cambio di terapia,
+  soglie sui valori numerici (per esempio "LDL sopra 160"),
+  sesso, anni e intervalli di anni, uniti in AND oppure OR;
+- raggruppamenti per anno, sesso o altre colonne.
 
-Le operazioni possono essere combinate con:
-
-- filtri presente/assente su diagnosi, classi di farmaci
-  e cambio di terapia, uniti in AND;
-- un solo anno di visita;
-- un raggruppamento per anno della visita o per sesso.
-
-L'anno viene riconosciuto quando compare alla fine
-della domanda ("... nel 2016?", "... nell'anno 2016?")
-oppure all'inizio ("Nel 2016, ...").
-
-Non sono supportati, e vengono quindi rifiutati:
-intervalli di anni, confronti, percentuali, soglie
-sui valori numerici (per esempio "eGFR sotto 60"),
-fasce d'età, minimi e massimi, filtri per sesso
-e la colonna sul fumo.
+La query viene respinta se non è una sola SELECT sulla
+tabella visite, se usa join, sottoquery o funzioni non
+ammesse, se restituisce valori non aggregati o se usa
+id_paziente fuori da COUNT. Le query eseguite si possono
+mostrare sotto le risposte dalla finestra "?"
+(interruttore "Mostra la query SQL sotto le risposte").
 
 ### Note cliniche (RAG)
 
@@ -83,8 +79,10 @@ Il processo è il seguente:
 
 | Messaggio | Significato |
 |---|---|
-| Non sono disponibili informazioni sufficienti per rispondere. | Domanda rifiutata dall'agente o non traducibile in un piano SQL supportato. |
-| Non posso fornire un risultato per questa richiesta. | Risultato nascosto dalla soglia di 10 pazienti distinti. |
+| Non sono disponibili informazioni sufficienti per rispondere. | Domanda rifiutata dall'agente, per cui il modello non trova una query SQL o con una condizione temporale non supportata dal percorso RAG. |
+| Non posso rispondere: sono consentiti soltanto risultati aggregati sulle visite. | Query SQL respinta dal controllo. |
+| Non posso fornire il risultato: riguarderebbe meno di 10 pazienti. | Risultato SQL nascosto dalla soglia di 10 pazienti distinti. |
+| Non posso fornire un risultato per questa richiesta. | Gruppo filtrato del percorso RAG con meno di 10 pazienti distinti. |
 | Non sono disponibili evidenze sufficienti. | Le note recuperate non permettono di rispondere alla domanda. |
 | Impossibile elaborare la richiesta. | Errore tecnico (Ollama non raggiungibile, risposta del modello non valida o senza citazioni corrette, database mancante). |
 | L'indice delle note cliniche non è ancora stato costruito. | Manca il database vettoriale: vedere "Preparazione del dataset". |
@@ -233,8 +231,9 @@ ChatBot/
 │   ├── llm.py             # client Ollama con output JSON
 │   ├── dataset.py         # caricamento CSV e creazione SQLite
 │   ├── sql/               # percorso SQL
-│   │   ├── text_to_sql.py # traduzione domanda → piano SQL
-│   │   └── query.py       # piano SQL, compilatore, sola lettura
+│   │   ├── schema.py      # colonne della tabella visite
+│   │   ├── text_to_sql.py # traduzione domanda → query SQL
+│   │   └── query.py       # controllo della query, sola lettura
 │   └── rag/               # percorso RAG sulle note
 │       ├── config.py      # parametri del retrieval e percorso dell'indice
 │       ├── documenti.py   # visite → documenti: nota mascherata + metadati
@@ -242,7 +241,7 @@ ChatBot/
 │       ├── sigle.py       # espansione delle sigle nella domanda
 │       └── risposta.py    # piano di ricerca, risposta con citazioni
 ├── valutazione/           # non usata dall'app
-│   ├── benchmark.py       # 60 domande SQL e 15 non risolvibili
+│   ├── benchmark.py       # 72 domande SQL e 15 non risolvibili
 │   ├── eval.py            # valutazione Text-to-SQL
 │   ├── eval_rag.py        # valutazione del retrieval sulle note
 │   ├── eval_split.py      # valutazione sul sottoinsieme di test
@@ -258,7 +257,8 @@ ChatBot/
 Il sistema implementa:
 
 - accesso al database in sola lettura;
-- operazioni SQL limitate e parametrizzate;
+- controllo di ogni query prima dell'esecuzione
+  (una sola SELECT, solo aggregati, colonne ammesse);
 - risultati SQL soltanto aggregati;
 - soglia minima di 10 pazienti distinti, anche sul
   gruppo filtrato del percorso RAG;
@@ -272,8 +272,10 @@ nelle fonti.
 
 ## Valutazione
 
-Il benchmark SQL contiene 60 domande distribuite
-su tre livelli di difficoltà e 15 domande non risolvibili.
+Il benchmark SQL contiene 72 domande: 60 distribuite
+su tre livelli di difficoltà, 12 sulle capacità estese
+(soglie, percentuali, sesso, intervalli di anni, OR,
+massimi) e 15 domande non risolvibili.
 
 Gli script si trovano nella cartella valutazione e si
 lanciano dalla cartella ChatBot come moduli (-m):
@@ -310,9 +312,10 @@ misura il contributo della ricerca semantica; con --con-piano
 le parafrasi vengono valutate anche dopo la riscrittura del
 piano di ricerca di Qwen3 (richiede Ollama).
 
-Risultati principali (ibrida 0,5/0,5): Execution accuracy SQL
-60/60, rifiuti 15/15; Precision@8 RAG 96,88% sull'archivio
-completo e 94,79% sul sottoinsieme di test.
+Risultati principali: Execution accuracy SQL 72/72
+(60 domande e 12 estese), rifiuti 15/15; Precision@8 RAG
+(ibrida 0,5/0,5) 96,88% sull'archivio completo e 94,79%
+sul sottoinsieme di test.
 
 Test automatici (dati sintetici, non richiedono
 il dataset né Ollama):

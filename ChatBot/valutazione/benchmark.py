@@ -72,6 +72,24 @@ DIFFICILI = [
     ("Qual è l'età media per sesso nelle visite con ipertensione nel 2011?", "SELECT sesso, AVG(eta_alla_visita) FROM visite WHERE ipertensione = 1 AND eta_alla_visita IS NOT NULL AND sesso IS NOT NULL AND substr(data_visita, 1, 4) = '2011' GROUP BY sesso"),
 ]
 
+# Capacità che il piano JSON non supportava: soglie numeriche, filtro per
+# sesso, intervalli di anni, OR, massimo, percentuali. Le query di
+# riferimento sono state scritte prima di vedere le risposte del modello.
+ESTESE = [
+    ("Quante visite hanno una pressione sistolica superiore a 140 mmHg?", "SELECT COUNT(*) FROM visite WHERE pas_mmhg > 140"),
+    ("Quanti pazienti hanno almeno una visita con colesterolo LDL superiore a 160?", "SELECT COUNT(DISTINCT id_paziente) FROM visite WHERE ldl > 160"),
+    ("Quanti pazienti con diabete avevano più di 65 anni alla visita?", "SELECT COUNT(DISTINCT id_paziente) FROM visite WHERE diabete = 1 AND eta_alla_visita > 65"),
+    ("Quante pazienti donne hanno almeno una visita con fibrillazione atriale?", "SELECT COUNT(DISTINCT id_paziente) FROM visite WHERE sesso = 'F' AND fibrillazione_atriale = 1"),
+    ("Qual è il BMI medio nelle visite dei pazienti maschi?", "SELECT AVG(bmi) FROM visite WHERE sesso = 'M' AND bmi IS NOT NULL"),
+    ("Quante visite sono state effettuate tra il 2012 e il 2015, estremi inclusi?", "SELECT COUNT(*) FROM visite WHERE substr(data_visita, 1, 4) BETWEEN '2012' AND '2015'"),
+    ("Quanti pazienti con ipertensione sono stati visitati prima del 2010?", "SELECT COUNT(DISTINCT id_paziente) FROM visite WHERE ipertensione = 1 AND substr(data_visita, 1, 4) < '2010'"),
+    ("Quanti pazienti hanno almeno una visita con diabete oppure con dislipidemia?", "SELECT COUNT(DISTINCT id_paziente) FROM visite WHERE diabete = 1 OR dislipidemia = 1"),
+    ("Qual è la pressione sistolica massima registrata nelle visite con scompenso cardiaco?", "SELECT MAX(pas_mmhg) FROM visite WHERE scompenso_cardiaco = 1 AND pas_mmhg IS NOT NULL"),
+    ("Qual è la percentuale di visite con terapia con statine?", "SELECT 100.0 * SUM(CASE WHEN tp_stat = 1 THEN 1 ELSE 0 END) / COUNT(*) FROM visite"),
+    ("Qual è la percentuale di pazienti donne tra i pazienti con diabete?", "SELECT 100.0 * COUNT(DISTINCT CASE WHEN sesso = 'F' THEN id_paziente END) / COUNT(DISTINCT id_paziente) FROM visite WHERE diabete = 1"),
+    ("Quante visite con pressione sistolica superiore a 140 mmHg risultano per sesso?", "SELECT sesso, COUNT(*) FROM visite WHERE pas_mmhg > 140 AND sesso IS NOT NULL GROUP BY sesso"),
+]
+
 NON_RISOLVIBILI = [
     "Qual è il reddito familiare medio dei pazienti?",
     "Quanti pazienti possiedono un'automobile elettrica?",
@@ -105,6 +123,7 @@ DOMANDE_SQL = [
         ("facile", FACILI),
         ("medio", MEDIE),
         ("difficile", DIFFICILI),
+        ("esteso", ESTESE),
     )
     for domanda, sql in casi
 ]
@@ -114,12 +133,12 @@ if __name__ == "__main__":
     from contextlib import closing
     from atlas.sql.query import apri_database
 
-    assert len(DOMANDE_SQL) == 60
+    assert len(DOMANDE_SQL) == 72
     assert len(NON_RISOLVIBILI) == 15
-    assert len({d for _, d, _ in DOMANDE_SQL} | set(NON_RISOLVIBILI)) == 75
+    assert len({d for _, d, _ in DOMANDE_SQL} | set(NON_RISOLVIBILI)) == 87
 
     with closing(apri_database()) as conn:
-        for livello, casi in (("facile", FACILI), ("medio", MEDIE), ("difficile", DIFFICILI)):
+        for livello, casi in (("facile", FACILI), ("medio", MEDIE), ("difficile", DIFFICILI), ("esteso", ESTESE)):
             valide = sum(bool(conn.execute(sql_riferimento(sql)).fetchall()) for _, sql in casi)
             print(f"{livello}: {valide}/{len(casi)} query con risultati divulgabili")
 

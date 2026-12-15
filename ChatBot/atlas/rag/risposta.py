@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..llm import OllamaLLM, RispostaNonValida
 from ..sql.query import SOGLIA_PRIVACY
-from ..sql.text_to_sql import FiltroGenerato, estrai_anno
+from ..sql.schema import COLONNE_BINARIE
 from .config import FONTI, NUM_CTX
 from .documenti import dati_codificati, intestazione
 
@@ -43,6 +43,56 @@ class RispostaNote:
 
 
 # ------------------------------------------------------------------ piano
+
+ColonnaBinaria = Literal[tuple(sorted(COLONNE_BINARIE))]
+
+
+class FiltroGenerato(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    colonna: ColonnaBinaria
+    valore: Literal[0, 1]
+
+
+# Anno della ricerca: solo un anno esplicito ("nel 2015"); intervalli,
+# confronti ed esclusioni non sono supportati e la domanda viene rifiutata.
+def estrai_anno(domanda: str) -> int | None:
+    anni = re.findall(r"\b[1-9]\d{3}\b", domanda)
+
+    if not anni:
+        return None
+
+    if len(anni) != 1:
+        raise ValueError("Intervalli temporali non supportati.")
+
+    prefisso = r"(?:nel|nell['’]anno|durante il|per l['’]anno)"
+
+    match = re.search(
+        rf"\b{prefisso}\s+([1-9]\d{{3}})\s*[?!.]*\s*$",
+        domanda,
+        re.IGNORECASE
+    )
+
+    if match is None:
+        match = re.match(
+            rf"\s*{prefisso}\s+([1-9]\d{{3}})\s*,\s*\S",
+            domanda,
+            re.IGNORECASE
+        )
+
+    esclusioni = re.search(
+        r"\b(?:non\s+nel|non\s+nell['’]anno|non\s+durante|"
+        r"non\s+per|prima|dopo|fino|tranne|eccetto|"
+        r"escludendo|confront\w*|rispetto|dal)\b",
+        domanda,
+        re.IGNORECASE
+    )
+
+    if match is None or esclusioni:
+        raise ValueError("Condizione temporale non supportata.")
+
+    return int(match.group(1))
+
 
 class PianoNote(BaseModel):
     model_config = ConfigDict(extra="forbid")

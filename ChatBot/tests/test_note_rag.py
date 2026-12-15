@@ -18,12 +18,12 @@ from atlas.rag.indice import IndiceMancante, IndiceNote, costruisci_indice
 from atlas.rag.risposta import (
     EVIDENZE_INSUFFICIENTI,
     SOGLIA_NON_RAGGIUNTA,
+    FiltroGenerato,
     filtri_fondati,
     normalizza_citazioni,
     rispondi_note,
     sesso_fondato,
 )
-from atlas.sql.text_to_sql import FiltroGenerato
 from atlas.rag.sigle import espandi
 from atlas.wincare import AssistenteWINCARE
 

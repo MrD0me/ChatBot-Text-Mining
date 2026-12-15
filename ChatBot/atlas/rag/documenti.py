@@ -15,7 +15,7 @@ import re
 import pandas as pd
 
 from ..dataset import carica_csv
-from ..sql.query import COLONNE_BINARIE, COLONNE_MEDIE
+from ..sql.schema import COLONNE_BINARIE, COLONNE_NUMERICHE
 
 
 MESI = (
@@ -86,7 +86,7 @@ def metadati_visita(riga):
     if sesso in ("M", "F"):
         meta["sesso"] = sesso
 
-    for colonna in sorted(COLONNE_MEDIE):
+    for colonna in sorted(COLONNE_NUMERICHE):
         valore = _valore(riga.get(colonna))
         if valore is not None:
             meta[colonna] = float(valore)
