@@ -854,6 +854,20 @@ verifica che le citazioni esistano, non che ogni
 affermazione sia effettivamente supportata dalla
 nota citata.
 
+Anche la ricerca ibrida non distingue le menzioni
+negate: una formula ricorrente come "Non dolore
+toracico" contiene gli stessi termini della ricerca
+e, nelle note brevi, ottiene punteggi alti sia con
+BM25 sia con gli embedding. Per un sintomo spesso
+negato durante i controlli le 8 note recuperate
+possono quindi essere tutte negazioni, e la risposta
+descrive l'assenza del sintomo invece del modo in cui
+viene descritto. Un possibile sviluppo è abbassare in
+classifica le note in cui il termine cercato compare
+solo dopo una negazione, con regole simili a NegEx,
+disattivando il controllo quando è la domanda stessa
+a essere negativa.
+
 Il controllo dei filtri si basa su un elenco di radici
 di parole: una condizione espressa con termini non
 previsti viene ignorata e la ricerca avviene sull'intero
@@ -866,7 +880,10 @@ eventualmente presente nel testo libero.
 La valutazione del retrieval usa come criterio di
 pertinenza la presenza del termine cercato nella nota:
 è una misura prudente, che non riconosce le note
-pertinenti scritte con parole diverse.
+pertinenti scritte con parole diverse. Lo stesso
+criterio considera pertinenti anche le menzioni
+negate, per cui P@k e MRR non misurano il limite
+sulle negazioni descritto sopra.
 
 La soglia minima di 10 pazienti si applica a ogni
 singola risposta e non impedisce di ricavare gruppi
