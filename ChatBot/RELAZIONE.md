@@ -639,9 +639,10 @@ una verifica indipendente.
 
 ### 8.6 Valutazione della versione finale
 
-La versione finale, con la query scritta dal modello,
-è stata valutata sull'intero benchmark, comprese le
-12 domande estese.
+La versione finale, con la query scritta dal modello
+e il percorso RAG con database vettoriale, è stata
+valutata sull'intero benchmark, comprese le 12 domande
+estese.
 
 | Livello | Risposte corrette | Accuracy |
 |---|---:|---:|
@@ -651,17 +652,24 @@ La versione finale, con la query scritta dal modello,
 | Estese | 12/12 | 100,0% |
 | Totale | 72/72 | 100,0% |
 
-| Metrica | Piano JSON | Query del modello |
+| Metrica | Piano JSON e RAG vettoriale | Query del modello |
 |---|---:|---:|
-| Execution accuracy (60 domande) | 59/60 (98,3%) | 60/60 (100,0%) |
+| Execution accuracy (60 domande) | 60/60 (100,0%) | 60/60 (100,0%) |
 | Execution accuracy (12 estese) | non supportate | 12/12 (100,0%) |
-| Routing SQL | 98,3% | 100,0% |
+| Routing SQL | 100,0% | 100,0% |
 | Rifiuti corretti | 15/15 | 15/15 |
-| Tempo medio SQL | 2,40 s | 1,58 s |
-| Tempo medio rifiuto | 1,15 s | 0,34 s |
+| Tempo medio SQL | 1,64 s | 1,43 s |
+| Tempo medio rifiuto | 0,27 s | 0,28 s |
 | Errori tecnici | 0 | 0 |
 
-Il primo giro di valutazione della nuova versione aveva
+Le due versioni sono state valutate nello stesso
+ambiente (sezione 12). Sulle 60 domande dei tre livelli
+entrambe rispondono correttamente; la query del modello
+risponde anche alle 12 domande estese, che il piano JSON
+rifiutava, con un tempo medio leggermente inferiore.
+
+Durante lo sviluppo, il primo giro di valutazione della
+versione con query del modello aveva
 dato 54/60: tutti e sei gli errori erano dovuti
 all'agente, che rifiutava domande valide perché il suo
 prompt chiedeva di rifiutare le "operazioni non
@@ -675,13 +683,6 @@ osservato gli errori sullo stesso benchmark. Le 12
 domande estese sono state scritte dopo la correzione,
 con le query di riferimento definite prima di
 osservare le risposte del modello.
-
-Le misure di questa sezione e della sezione 10.1
-sulla query del modello sono state ottenute prima
-dell'integrazione con il RAG vettoriale, con la
-descrizione precedente del percorso RAG nelle
-istruzioni dell'agente: il benchmark va ripetuto
-sulla versione integrata.
 
 ## 9. Valutazione RAG
 
@@ -827,7 +828,7 @@ in termini di mancata divulgazione.
 | Estese | non supportate | non supportate | 12/12 (100,0%) |
 | Totale | 54/56 (96,4%) | 56/56 (100,0%) | 68/68 (100,0%) |
 | Mancata divulgazione corretta | 4/4 | 4/4 | 4/4 |
-| Tempo medio | 2,52 s | 1,48 s | 1,49 s |
+| Tempo medio | 2,52 s | 1,48 s | 1,32 s |
 
 Con il controllo delle coorti attivo, la versione con
 piano JSON otteneva sullo stesso sottoinsieme 50/56
