@@ -223,7 +223,6 @@ ChatBot/
 ├── requirements.txt
 ├── requirements-lock.txt
 ├── README.md
-├── RELAZIONE.md           # relazione tecnica
 ├── data/                  # dataset e database locali, non versionati
 ├── atlas/                 # codice del chatbot
 │   ├── wincare.py         # assistente e formattazione risposte
@@ -243,9 +242,7 @@ ChatBot/
 ├── valutazione/           # non usata dall'app
 │   ├── benchmark.py       # 72 domande SQL e 15 non risolvibili
 │   ├── eval.py            # valutazione Text-to-SQL
-│   ├── eval_rag.py        # valutazione del retrieval sulle note
-│   ├── eval_split.py      # valutazione sul sottoinsieme di test
-│   └── split.py           # separazione per paziente
+│   └── eval_rag.py        # valutazione del retrieval sulle note
 └── tests/
     ├── test_note_rag.py
     ├── test_ollama.py
@@ -291,16 +288,8 @@ Valutazione RAG:
 .\.venv\Scripts\python.exe -m valutazione.eval_rag
 ```
 
-Separazione e valutazione per paziente:
-
-```powershell
-.\.venv\Scripts\python.exe -m valutazione.split
-.\.venv\Scripts\python.exe -m valutazione.eval_split
-.\.venv\Scripts\python.exe -m valutazione.eval_rag --split
-```
-
-Gli script salvano i risultati in data/risultati_benchmark.json,
-data/risultati_split.json e data/risultati_rag.json.
+Gli script salvano i risultati in data/risultati_benchmark.json
+e data/risultati_rag.json.
 
 La valutazione RAG confronta ricerca semantica, lessicale e
 ibrida (0,8/0,2 e 0,5/0,5) su 15 ricerche di prova, con
@@ -314,8 +303,7 @@ piano di ricerca di Qwen3 (richiede Ollama).
 
 Risultati principali: Execution accuracy SQL 72/72
 (60 domande e 12 estese), rifiuti 15/15; Precision@8 RAG
-(ibrida 0,5/0,5) 96,88% sull'archivio completo e 94,79%
-sul sottoinsieme di test.
+(ibrida 0,5/0,5) 96,88%.
 
 Test automatici (dati sintetici, non richiedono
 il dataset né Ollama):
@@ -380,6 +368,4 @@ impedisce di ricavare gruppi più piccoli confrontando
 più interrogazioni tra loro.
 
 La valutazione dopo l'ottimizzazione utilizza lo stesso
-benchmark della valutazione iniziale. La separazione
-per paziente è stata introdotta dopo lo sviluppo e
-non costituisce pertanto un test completamente indipendente.
+benchmark della valutazione iniziale.

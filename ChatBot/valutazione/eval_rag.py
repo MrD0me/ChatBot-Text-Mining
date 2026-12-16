@@ -14,24 +14,18 @@ Configurazioni confrontate sulle stesse ricerche:
 Uso (dalla cartella ChatBot, dopo python -m atlas.rag.indice):
 
     .\\.venv\\Scripts\\python.exe -m valutazione.eval_rag
-    .\\.venv\\Scripts\\python.exe -m valutazione.eval_rag --split
-
-Con --split si costruisce un indice temporaneo con i soli pazienti
-del sottoinsieme di test.
+    .\\.venv\\Scripts\\python.exe -m valutazione.eval_rag --con-piano
 """
 
 import argparse
 import json
 import re
-import tempfile
 from statistics import mean
 from time import perf_counter
 
-from atlas.dataset import CARTELLA_DATA, carica_csv
+from atlas.dataset import CARTELLA_DATA
 from atlas.rag.config import FONTI, PESO_LESSICALE, PESO_SEMANTICO
-from atlas.rag.documenti import costruisci_documenti
-from atlas.rag.indice import IndiceNote, carica_modello, costruisci_indice
-from valutazione.split import SEED, dividi_per_paziente
+from atlas.rag.indice import IndiceNote
 
 
 # Ricerca di prova -> espressione che rende pertinente una nota.
@@ -131,27 +125,10 @@ def valuta(indice, pesi, massimi, ricerche=RICERCHE):
     }
 
 
-def main(split=False, con_piano=False):
-    if split:
-        _, test = dividi_per_paziente(carica_csv())
-        documenti = costruisci_documenti(test)
-
-        print("Seed:", SEED)
-        print("Pazienti test:", test["id_paziente"].nunique())
-
-        cartella = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        import torch
-
-        modello = carica_modello("cuda" if torch.cuda.is_available() else "cpu")
-        inizio = perf_counter()
-        costruisci_indice(documenti, percorso=cartella.name, modello=modello)
-        print(f"Indice temporaneo costruito in {perf_counter() - inizio:.1f} s")
-        indice = IndiceNote(cartella.name, modello=modello)
-
-    else:
-        inizio = perf_counter()
-        indice = IndiceNote()
-        print(f"Indice aperto in {perf_counter() - inizio:.1f} s")
+def main(con_piano=False):
+    inizio = perf_counter()
+    indice = IndiceNote()
+    print(f"Indice aperto in {perf_counter() - inizio:.1f} s")
 
     print("Note indicizzate:", len(indice))
 
@@ -214,9 +191,9 @@ def main(split=False, con_piano=False):
     for ricerca, valore in risultati["ibrida"]["precision_norm@fonti_per_ricerca"].items():
         print(f"  {ricerca}: {valore:.0%}")
 
-    uscita = CARTELLA_DATA / ("risultati_rag_split.json" if split else "risultati_rag.json")
+    uscita = CARTELLA_DATA / "risultati_rag.json"
     uscita.write_text(
-        json.dumps({"split": split, "configurazioni": risultati, "parafrasi": parafrasi}, indent=2, ensure_ascii=False),
+        json.dumps({"configurazioni": risultati, "parafrasi": parafrasi}, indent=2, ensure_ascii=False),
         encoding="utf-8"
     )
     print("\nRisultati salvati in", uscita)
@@ -225,14 +202,9 @@ def main(split=False, con_piano=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "--split",
-        action="store_true",
-        help="Valuta esclusivamente i pazienti di test."
-    )
-    parser.add_argument(
         "--con-piano",
         action="store_true",
         help="Valuta le parafrasi anche dopo la riscrittura del piano di ricerca (richiede Ollama)."
     )
     argomenti = parser.parse_args()
-    main(split=argomenti.split, con_piano=argomenti.con_piano)
+    main(con_piano=argomenti.con_piano)

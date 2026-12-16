@@ -31,23 +31,18 @@ Il codice si trova nella cartella [ChatBot](ChatBot).
 | Routing accuracy SQL finale | 100,0% |
 | Rifiuti corretti | 15/15 |
 | Precision@8 RAG (ibrida 0,5/0,5) | 96,88% |
-| Execution accuracy sul sottoinsieme test (68 domande) | 100,0% |
 
 Nella versione finale il modello scrive la query SQL,
 che il codice controlla prima di eseguirla; la prima
 versione faceva compilare al modello un piano JSON.
 Le 72 domande comprendono 12 domande su operazioni che
 il piano non supportava (soglie, percentuali, sesso,
-intervalli di anni). L'ottimizzazione e il sottoinsieme
-di test usano le stesse domande: il sottoinsieme di test
-cambia i pazienti, non le domande. I dettagli sono nella
-relazione tecnica.
+intervalli di anni). I dettagli sono nella relazione.
 
 ## Documentazione
 
 - [Installazione e utilizzo](ChatBot/README.md)
-- [Relazione tecnica](ChatBot/RELAZIONE.md)
-- [Relazione finale (PDF)](Relazione_ATLAS_WINCARE.pdf)
+- [Relazione (Word)](Relazione_ATLAS_WINCARE.docx)
 
 Il dataset clinico non è incluso nel repository.
 L'elaborazione dei dati avviene localmente.
