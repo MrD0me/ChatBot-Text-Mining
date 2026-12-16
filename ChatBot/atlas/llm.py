@@ -22,7 +22,8 @@ class OllamaLLM:
         self.modello = modello
 
     def genera_json(
-        self, system: str, user: str, schema: type[BaseModel]
+        self, system: str, user: str, schema: type[BaseModel],
+        num_ctx: int = 4096
     ) -> dict:
 
         payload = {
@@ -36,7 +37,7 @@ class OllamaLLM:
             "options": {
                 "temperature": 0,
                 "seed": 42,
-                "num_ctx": 4096
+                "num_ctx": num_ctx
             }
         }
 

@@ -6,15 +6,13 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from .llm import OllamaLLM
-from .rag.note import VOCABOLARIO
-from .sql.query import COLONNE_BINARIE, COLONNE_MEDIE
+from .sql.schema import COLONNE_BINARIE, COLONNE_NUMERICHE
 
 
 class Instradamento(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     percorso: Literal["sql", "rag", "rifiuto"]
-    concetto: str | None
 
 
 SYSTEM_AGENT = f"""
@@ -30,7 +28,7 @@ Domande sui dati strutturati che richiedono conteggi
 di pazienti distinti, conteggi di visite o medie.
 
 Colonne numeriche disponibili per le medie:
-{", ".join(sorted(COLONNE_MEDIE))}
+{", ".join(sorted(COLONNE_NUMERICHE))}
 
 Colonne binarie disponibili per i filtri:
 {", ".join(sorted(COLONNE_BINARIE))}
@@ -38,29 +36,31 @@ Colonne binarie disponibili per i filtri:
 Sono supportati filtri per uno specifico anno,
 combinazioni di filtri binari e raggruppamenti
 per anno della visita o sesso.
+Sono supportati anche percentuali, minimi e massimi,
+soglie sui valori numerici, filtri per sesso e
+intervalli di anni.
 
 Le domande possono combinare queste operazioni.
 Riconosci anche i sinonimi italiani delle colonne.
 
 RAG:
-Domande sui concetti clinici menzionati nelle note
-e sui concetti che ricorrono insieme a essi.
-
-I concetti disponibili nelle note sono:
-{", ".join(sorted(VOCABOLARIO))}
+Domande su ciò che è scritto nelle note cliniche delle visite:
+sintomi riferiti, descrizioni del quadro clinico, esami richiesti,
+decisioni e motivazioni terapeutiche, indicazioni del medico.
+Possono riguardare un gruppo di pazienti (per esempio i diabetici)
+o un anno, ma non un singolo paziente.
 
 RIFIUTO:
 Domande estranee al dataset, richieste di dati
 individuali, informazioni identificative,
-modifiche ai dati o operazioni non supportate.
+modifiche ai dati o informazioni assenti dalle
+colonne disponibili.
 
 Regole:
 - Usa sql per le interrogazioni quantitative
   sui dati strutturati disponibili.
-- Usa rag per la ricerca di concetti nelle note.
-- Per rag, specifica un solo concetto appartenente
-  al vocabolario disponibile.
-- Per sql e rifiuto, imposta concetto a null.
+- Usa rag per le domande sul contenuto testuale delle note.
+- Rifiuta le richieste su un singolo paziente o su suoi dati.
 - Non rispondere direttamente alla domanda.
 - Non inventare informazioni.
 - Non ignorare condizioni richieste dalla domanda.
@@ -70,10 +70,7 @@ Regole:
 
 def instrada(domanda, llm=None):
     if not domanda.strip():
-        return Instradamento(
-            percorso="rifiuto",
-            concetto=None
-        )
+        return Instradamento(percorso="rifiuto")
 
     if llm is None:
         llm = OllamaLLM()
@@ -84,19 +81,4 @@ def instrada(domanda, llm=None):
         Instradamento
     )
 
-    scelta = Instradamento.model_validate(dati)
-
-    if scelta.percorso == "rag":
-        if scelta.concetto not in VOCABOLARIO:
-            return Instradamento(
-                percorso="rifiuto",
-                concetto=None
-            )
-
-    elif scelta.concetto is not None:
-        return Instradamento(
-            percorso="rifiuto",
-            concetto=None
-        )
-
-    return scelta
+    return Instradamento.model_validate(dati)

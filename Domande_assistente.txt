@@ -1,0 +1,4 @@
+Quanti pazienti sono ipertesi?
+Qual è il reddito medio dei pazienti?
+Quali sintomi vengono riportati nelle note dei pazienti con scompenso cardiaco?
+Cosa emerge dalle note cliniche dei pazienti con fibrillazione atriale?

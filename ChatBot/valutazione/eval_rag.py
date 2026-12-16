@@ -1,180 +1,210 @@
+"""Valutazione del retrieval sulle note cliniche.
 
-"""Valutazione del retrieval e delle evidenze RAG."""
+Per ogni ricerca di prova una nota recuperata è considerata pertinente se
+il suo testo contiene il termine cercato (o una sua variante o sigla).
+È una misura lessicale e quindi prudente: una nota pertinente che usa
+parole diverse conta come errore, e il beneficio della ricerca semantica
+è sottostimato.
+
+Configurazioni confrontate sulle stesse ricerche:
+- solo semantica (ChromaDB, BGE-M3);
+- solo lessicale (BM25);
+- ibrida con RRF pesata (configurazione dell'app).
+
+Uso (dalla cartella ChatBot, dopo python -m atlas.rag.indice):
+
+    .\\.venv\\Scripts\\python.exe -m valutazione.eval_rag
+    .\\.venv\\Scripts\\python.exe -m valutazione.eval_rag --con-piano
+"""
 
 import argparse
+import json
 import re
-
 from statistics import mean
 from time import perf_counter
 
-from atlas.dataset import carica_csv
-from atlas.rag.note import VOCABOLARIO
-from atlas.rag.note_index import IndiceNote
-from atlas.rag.note_search import recupera_evidenze
-from valutazione.split import SEED, dividi_per_paziente
-from atlas.sql.query import SOGLIA_PRIVACY
+from atlas.dataset import CARTELLA_DATA
+from atlas.rag.config import FONTI, PESO_LESSICALE, PESO_SEMANTICO
+from atlas.rag.indice import IndiceNote
 
 
-def contiene(note, concetto):
-    return note["testo_indice"].str.contains(
-        rf"\b{re.escape(concetto)}\b",
-        case=False,
-        regex=True,
-        na=False
-    )
+# Ricerca di prova -> espressione che rende pertinente una nota.
+RICERCHE = {
+    "dispnea": r"dispne",
+    "dolore toracico": r"dolor\w* toracic|angor",
+    "edemi declivi": r"edem",
+    "cefalea": r"cefale",
+    "cardiopalmo": r"cardiopalm|palpitaz",
+    "fibrillazione atriale": r"fibrillazione atriale|\bFA\b",
+    "scompenso cardiaco": r"scompenso",
+    "ecocardiogramma": r"ecocardio",
+    "holter pressorio": r"holter|abpm|monitoraggio",
+    "dieta iposodica": r"dieta|iposodic|alimentar",
+    "attività fisica": r"attivit\w* fisic|sport|cammin",
+    "fumo di sigaretta": r"fum",
+    "tosse da ACE-inibitore": r"tosse",
+    "vertigini": r"vertigin",
+    "astenia": r"astenia|stanchezza",
+}
+
+# Stesse condizioni descritte con parole che non compaiono nell'espressione
+# di pertinenza: misurano il contributo della ricerca semantica.
+PARAFRASI = {
+    "fiato corto quando cammina": r"dispne",
+    "gonfiore alle gambe": r"edem",
+    "mal di testa": r"cefale",
+    "batticuore": r"cardiopalm|palpitaz",
+    "dolore al petto": r"dolor\w* toracic|angor",
+    "cuore che batte in modo irregolare": r"fibrillazione atriale|\bFA\b|aritmi",
+}
+
+CONFIGURAZIONI = {
+    "semantica": (1.0, 0.0),
+    "lessicale": (0.0, 1.0),
+    "ibrida 0,8/0,2": (0.8, 0.2),
+    "ibrida": (PESO_SEMANTICO, PESO_LESSICALE),  # configurazione dell'app
+}
+
+TAGLI = (FONTI, 20)
 
 
-def main(split=False):
-    note = None
+def massimi_recuperabili(indice, ricerche=RICERCHE):
+    """Per ogni ricerca, quante note pertinenti può restituire al massimo
+    la ricerca (una per paziente, senza testi ripetuti)."""
+    massimi = {}
 
-    if split:
-        sviluppo, test = dividi_per_paziente(carica_csv())
+    for ricerca, espressione in ricerche.items():
+        pattern = re.compile(espressione, re.IGNORECASE)
+        pazienti, testi = set(), set()
 
-        assert not (
-            set(sviluppo.id_paziente)
-            & set(test.id_paziente)
-        )
+        for testo, meta in zip(indice.testi, indice.metadati):
+            if pattern.search(testo):
+                pazienti.add(meta["id_paziente"])
+                testi.add(testo)
 
-        note = test.loc[
-            test["nota_clinica"].notna(),
-            ["id_paziente", "nota_clinica"]
-        ].copy()
+        massimi[ricerca] = min(len(pazienti), len(testi))
 
-        print("Seed:", SEED)
-        print("Pazienti test:", test.id_paziente.nunique())
-        print("Visite test:", len(test))
+    return massimi
 
-    inizio = perf_counter()
-    indice = IndiceNote(note)
-    tempo_indice = perf_counter() - inizio
 
-    if split:
-        assert set(indice.note.id_paziente).issubset(
-            set(test.id_paziente)
-        )
+def valuta(indice, pesi, massimi, ricerche=RICERCHE):
+    precisioni = {k: [] for k in TAGLI}
+    normalizzate = {k: [] for k in TAGLI}
+    reciproci, tempi, per_ricerca = [], [], {}
 
-    print("Note indicizzate:", len(indice.note))
-    print("Pazienti indicizzati:", indice.note.id_paziente.nunique())
-    print("Testi distinti:", indice.n_testi_unici)
+    for ricerca, espressione in ricerche.items():
+        # Ricerche senza note pertinenti nell'archivio: non misurano il ranking.
+        if massimi[ricerca] == 0:
+            continue
 
-    precisioni = []
-    recuperi = []
-    tempi = []
+        pattern = re.compile(espressione, re.IGNORECASE)
 
-    aggregazioni_corrette = 0
-
-    for concetto in sorted(VOCABOLARIO):
         inizio = perf_counter()
-
-        risultati = indice.cerca(concetto, top_k=50)
-
+        risultati = indice.cerca(ricerca, k=max(TAGLI), pesi=pesi).risultati
         tempi.append(perf_counter() - inizio)
 
-        pertinenti = risultati[
-            contiene(risultati, concetto)
-        ]
+        pertinenti = [bool(pattern.search(r["testo"])) for r in risultati]
 
-        precisioni.append(
-            len(pertinenti) / 50
+        for k in TAGLI:
+            precisioni[k].append(sum(pertinenti[:k]) / k)
+            normalizzate[k].append(sum(pertinenti[:k]) / min(k, massimi[ricerca]))
+
+        primo = next((i for i, p in enumerate(pertinenti, 1) if p), None)
+        reciproci.append(1 / primo if primo else 0.0)
+
+        per_ricerca[ricerca] = round(
+            sum(pertinenti[:FONTI]) / min(FONTI, massimi[ricerca]), 4
         )
 
-        disponibili = indice.note[
-            contiene(indice.note, concetto)
-        ]["id_paziente"].nunique()
+    return {
+        **{f"precision@{k}": round(mean(v), 4) for k, v in precisioni.items()},
+        **{f"precision_norm@{k}": round(mean(v), 4) for k, v in normalizzate.items()},
+        "mrr": round(mean(reciproci), 4),
+        "tempo_medio_s": round(mean(tempi), 4),
+        "precision_norm@fonti_per_ricerca": per_ricerca,
+    }
 
-        massimo = min(50, disponibili)
 
-        if massimo > 0:
-            recuperi.append(
-                pertinenti["id_paziente"].nunique()
-                / massimo
-            )
+def main(con_piano=False):
+    inizio = perf_counter()
+    indice = IndiceNote()
+    print(f"Indice aperto in {perf_counter() - inizio:.1f} s")
 
-        if pertinenti["id_paziente"].nunique() < SOGLIA_PRIVACY:
-            atteso = None
+    print("Note indicizzate:", len(indice))
 
-        else:
-            associati = []
+    massimi = massimi_recuperabili(indice)
+    escluse = [r for r, m in massimi.items() if m == 0]
+    print(f"Ricerche valutate: {len(RICERCHE) - len(escluse)}/{len(RICERCHE)}")
+    if escluse:
+        print("Ricerche escluse (nessuna nota pertinente): " + ", ".join(escluse))
 
-            for termine in VOCABOLARIO:
-                if termine == concetto:
-                    continue
+    risultati = {}
 
-                pazienti = pertinenti[
-                    contiene(pertinenti, termine)
-                ]["id_paziente"].nunique()
-
-                if pazienti >= SOGLIA_PRIVACY:
-                    associati.append(termine)
-
-            atteso = {
-                "concetto": concetto,
-                "concetti_associati": sorted(associati)
-            }
-
-        ottenuto = recupera_evidenze(indice, concetto)
-
-        ok = ottenuto == atteso
-
-        aggregazioni_corrette += int(ok)
+    for nome, pesi in CONFIGURAZIONI.items():
+        risultati[nome] = valuta(indice, pesi, massimi)
+        r = risultati[nome]
 
         print(
-            f"{concetto}: "
-            f"{'OK' if ok else 'ERRORE'}",
-            flush=True
+            f"\n{nome:>15}: "
+            + "  ".join(f"P@{k} {r[f'precision@{k}']:.2%}" for k in TAGLI)
+            + "  " + "  ".join(f"Pn@{k} {r[f'precision_norm@{k}']:.2%}" for k in TAGLI)
+            + f"  MRR {r['mrr']:.3f}  tempo {r['tempo_medio_s']:.3f} s"
         )
 
-    non_supportati = [
-        "stipendio",
-        "gruppo sanguigno",
-        "automobile"
-    ]
+    massimi_p = massimi_recuperabili(indice, PARAFRASI)
+    parafrasi = {}
+    print("\nParafrasi valutate: {}/{}".format(sum(1 for m in massimi_p.values() if m), len(PARAFRASI)))
 
-    rifiuti = sum(
-        recupera_evidenze(indice, concetto) is None
-        for concetto in non_supportati
+    for nome, pesi in CONFIGURAZIONI.items():
+        parafrasi[nome] = valuta(indice, pesi, massimi_p, PARAFRASI)
+        r = parafrasi[nome]
+
+        print(
+            f"{nome:>15} (parafrasi): "
+            + "  ".join(f"Pn@{k} {r[f'precision_norm@{k}']:.2%}" for k in TAGLI)
+            + f"  MRR {r['mrr']:.3f}"
+        )
+
+    if con_piano:
+        # Come nell'app: Qwen3 riscrive la domanda in italiano clinico prima della ricerca.
+        from atlas.llm import OllamaLLM
+        from atlas.rag.risposta import pianifica
+
+        llm = OllamaLLM()
+        riscritte = {}
+        for domanda, espressione in PARAFRASI.items():
+            piano = pianifica(f"Cosa scrivono i medici sul {domanda}?", llm)
+            riscritte[piano["testo"] if piano else domanda] = espressione
+            print(f"  piano: {domanda!r} -> {piano['testo'] if piano else None!r}")
+
+        massimi_r = massimi_recuperabili(indice, riscritte)
+        for nome, pesi in CONFIGURAZIONI.items():
+            r = valuta(indice, pesi, massimi_r, riscritte)
+            parafrasi[nome + " + piano"] = r
+            print(
+                f"{nome:>15} (parafrasi + piano): "
+                + "  ".join(f"Pn@{k} {r[f'precision_norm@{k}']:.2%}" for k in TAGLI)
+                + f"  MRR {r['mrr']:.3f}"
+            )
+
+    print("\nPrecision normalizzata @{} per ricerca (ibrida):".format(FONTI))
+    for ricerca, valore in risultati["ibrida"]["precision_norm@fonti_per_ricerca"].items():
+        print(f"  {ricerca}: {valore:.0%}")
+
+    uscita = CARTELLA_DATA / "risultati_rag.json"
+    uscita.write_text(
+        json.dumps({"configurazioni": risultati, "parafrasi": parafrasi}, indent=2, ensure_ascii=False),
+        encoding="utf-8"
     )
-
-    totale = len(VOCABOLARIO)
-
-    print("\n--- RISULTATI RAG ---")
-
-    print(
-        "Dataset:",
-        "Sottoinsieme test" if split else "Completo"
-    )
-
-    print(f"Concetti valutati: {totale}")
-    print(f"Precision@50 media: {mean(precisioni):.2%}")
-
-    print(
-        "Recupero rispetto al massimo possibile: "
-        f"{mean(recuperi):.2%}"
-    )
-
-    print(
-        f"Aggregazioni corrette: "
-        f"{aggregazioni_corrette}/{totale}"
-    )
-
-    print(
-        f"Concetti non supportati rifiutati: "
-        f"{rifiuti}/{len(non_supportati)}"
-    )
-
-    print(f"Tempo indicizzazione: {tempo_indice:.2f} s")
-    print(f"Tempo medio retrieval: {mean(tempi):.4f} s")
+    print("\nRisultati salvati in", uscita)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-
     parser.add_argument(
-        "--split",
+        "--con-piano",
         action="store_true",
-        help="Valuta esclusivamente i pazienti di test."
+        help="Valuta le parafrasi anche dopo la riscrittura del piano di ricerca (richiede Ollama)."
     )
-
-    args = parser.parse_args()
-
-    main(split=args.split)
+    argomenti = parser.parse_args()
+    main(con_piano=argomenti.con_piano)
