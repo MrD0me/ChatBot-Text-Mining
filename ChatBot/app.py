@@ -92,6 +92,7 @@ ICONA_MODELLO = icona(
 PERCORSI = {
     "sql": ("Dati delle visite · Text-to-SQL", ICONA_GRAFICO, ""),
     "rag": ("Note cliniche · RAG", ICONA_NOTE, ""),
+    "saluto": ("ATLAS", ICONA_MODELLO, ""),
     "rifiuto": ("Richiesta non supportata", ICONA_DIVIETO, "rifiuto"),
     "errore": ("Errore", ICONA_AVVISO, "errore"),
 }

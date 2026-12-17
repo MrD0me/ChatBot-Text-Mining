@@ -6,7 +6,7 @@ from chromadb.errors import ChromaError
 from dataclasses import dataclass, field
 from typing import Literal
 
-from .agent import instrada
+from .agent import e_saluto, instrada
 from .llm import OllamaLLM, ErroreLLM, RispostaNonValida
 from .rag.indice import IndiceMancante
 from .rag.risposta import Fonte, rispondi_note
@@ -34,6 +34,14 @@ SOTTO_SOGLIA = (
     f"di {SOGLIA_PRIVACY} pazienti."
 )
 
+PRESENTAZIONE = (
+    "Ciao, sono ATLAS. Rispondo a domande sul dataset WINCARE: "
+    "conteggi, medie e percentuali sulle visite (per esempio "
+    "\"Quanti pazienti sono ipertesi?\") oppure su ciò che i medici "
+    "scrivono nelle note cliniche (per esempio \"Come viene descritta "
+    "la dispnea nei pazienti diabetici?\")."
+)
+
 INDICE_ASSENTE = (
     "L'indice delle note cliniche non è ancora stato costruito. "
     "Eseguire dalla cartella ChatBot: python -m atlas.rag.indice"
@@ -42,7 +50,7 @@ INDICE_ASSENTE = (
 
 @dataclass
 class RispostaWINCARE:
-    percorso: Literal["sql", "rag", "rifiuto", "errore"]
+    percorso: Literal["sql", "rag", "saluto", "rifiuto", "errore"]
     testo: str
     query: str | None = None
     fonti: list[Fonte] = field(default_factory=list)
@@ -110,6 +118,9 @@ class AssistenteWINCARE:
         self.indice = None
 
     def rispondi(self, domanda: str) -> RispostaWINCARE:
+        if e_saluto(domanda):
+            return RispostaWINCARE("saluto", PRESENTAZIONE)
+
         try:
             scelta = instrada(domanda, self.llm)
 

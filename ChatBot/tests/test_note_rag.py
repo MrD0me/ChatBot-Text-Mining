@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from atlas.agent import e_saluto
 from atlas.llm import RispostaNonValida
 from atlas.rag.documenti import (
     costruisci_documenti,
@@ -323,3 +324,21 @@ def test_assistente_indice_assente(monkeypatch):
 
     assert risposta.percorso == "errore"
     assert "python -m atlas.rag.indice" in risposta.testo
+
+
+@pytest.mark.parametrize("messaggio", ["Ciao", "Grazie!", "Buongiorno, chi sei?", "ok grazie mille"])
+def test_saluto_senza_modello(messaggio):
+    llm = LLMFinto()  # nessuna risposta preparata: il modello non va chiamato
+    risposta = AssistenteWINCARE(llm).rispondi(messaggio)
+
+    assert risposta.percorso == "saluto"
+    assert "ATLAS" in risposta.testo
+    assert llm.chiamate == []
+
+
+@pytest.mark.parametrize("domanda", [
+    "Ciao, quanti pazienti sono diabetici?",
+    "Come viene descritta la dispnea?",
+])
+def test_domanda_non_e_saluto(domanda):
+    assert not e_saluto(domanda)

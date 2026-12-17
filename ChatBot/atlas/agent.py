@@ -1,6 +1,7 @@
 
 """Agente di instradamento delle domande WINCARE."""
 
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -66,6 +67,22 @@ Regole:
 - Non ignorare condizioni richieste dalla domanda.
 - Rispetta lo schema JSON fornito.
 """
+
+
+# Saluti e convenevoli ("Ciao", "Grazie!", "Chi sei?") non sono domande
+# sul dataset: si riconoscono senza il modello, che li manderebbe al RAG.
+PAROLE_SALUTO = {
+    "ciao", "salve", "buongiorno", "buonasera", "buonanotte", "buon",
+    "giorno", "pomeriggio", "sera", "hey", "ehi", "hello", "hi",
+    "grazie", "mille", "tante", "ok", "okay", "perfetto", "ottimo",
+    "atlas", "come", "stai", "va", "tutto", "bene", "e", "tu",
+    "chi", "sei", "cosa", "puoi", "sai", "fare",
+}
+
+
+def e_saluto(domanda):
+    parole = re.findall(r"[a-zàèéìòù]+", domanda.lower())
+    return bool(parole) and all(p in PAROLE_SALUTO for p in parole)
 
 
 def instrada(domanda, llm=None):
