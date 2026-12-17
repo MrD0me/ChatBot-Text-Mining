@@ -101,12 +101,14 @@ PERCORSI = {
 ESEMPI = [
     ("Quanti pazienti sono ipertesi?", ":material/group:",
      "Quanti pazienti sono ipertesi?"),
-    ("Quanti pazienti sono stati visitati nel 2020?", ":material/calendar_month:",
-     "Quanti pazienti sono stati visitati nel 2020?"),
-    ("Qual è la pressione sistolica media?", ":material/monitor_heart:",
-     "Qual è la pressione sistolica media?"),
-    ("Come viene descritta la dispnea nei diabetici?", ":material/description:",
-     "Come viene descritta la dispnea nelle note dei pazienti diabetici?"),
+    ("Glicemia media dei diabetici per sesso", ":material/monitor_heart:",
+     "Qual è la glicemia media nelle visite con diabete, suddivisa per sesso?"),
+    ("Qual è il reddito medio dei pazienti?", ":material/block:",
+     "Qual è il reddito medio dei pazienti?"),
+    ("Sintomi nei pazienti con scompenso cardiaco", ":material/description:",
+     "Quali sintomi vengono riportati nelle note dei pazienti con scompenso cardiaco?"),
+    ("Note dei pazienti con fibrillazione atriale", ":material/description:",
+     "Cosa emerge dalle note cliniche dei pazienti con fibrillazione atriale?"),
 ]
 
 MODELLO = "Qwen3 4B · Ollama"
